@@ -460,3 +460,16 @@ body.consulta:not(.operario) .solo-envia { display: none !important; }
 .pr-hoja tr.pr-tot td { background: var(--palma); color: #fff; font-weight: 700; }
 .pr-hoja tr.pr-sin td { text-align: left; }
 .pr-tarjetas { display: grid; gap: 10px; margin-top: 12px; }
+
+/* v1.18: mapas y planos */
+.btn-mapa { margin-top: 10px; width: 100%; }
+.casos-plano { margin-top: 8px; width: 100%; background: transparent; color: #fff; border-color: #CFE0D6; }
+.mapa { border: 0; padding: 0; margin: 0; width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; background: #1A3828; }
+.mapa[open] { display: flex; flex-direction: column; }
+.mapa-cab { display: flex; gap: 6px; padding: 8px; padding-top: max(8px, env(safe-area-inset-top)); background: var(--palma); }
+.mapa-cab select { flex: 1; min-width: 0; min-height: 44px; border-radius: 10px; border: 0; padding: 0 8px; font: inherit; font-weight: 700; }
+.mapa-btn { min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: #fff; color: var(--palma); font-weight: 700; font-size: 13px; white-space: nowrap; }
+.mapa-btn:disabled { opacity: .85; }
+.mapa-cerrar { background: var(--chaleco); color: var(--tinta); }
+.mapa-info { margin: 0; padding: 4px 10px 6px; background: var(--palma); color: #CFE0D6; font-size: 12px; }
+.mapa-vista { flex: 1; background: #fff; }

@@ -1,5 +1,6 @@
 /* Formulario de campo para líderes · Sanidad Vegetal La Sultana
  * Guarda todo en el teléfono y lo envía a la hoja cuando hay señal.
+ * v1.18 (01/12/2026): mapas y planos de Hidratec (ortofoto por lote con línea y palma, mapa general por proyecto) en un visor por capas (Leaflet, planos/); se guardan para usar sin señal.
  * v1.17 (26/11/2026): Proyectos con dos tablas (Lotes como la hoja LOTES | Casos activos de PC y Strategus por lote) con subtotal por proyecto, total y filtro por proyecto; tarjetas debajo sin 'solo app'; Strategus activo = sin control en el SIGAIND.
  * v1.16 (25/11/2026): pestaña Equipo (solo coordinador): bloque Proyectos con lotes, has, palmas, casos activos de PC y Strategus por proyecto y por lote (?action=coord&solo=proyectos, coordinador.gs v1.7).
  * v1.15 (24/11/2026): el número rojo de cada lote cuenta solo las palmas que FALTAN (sin control/cirugía en la ronda, sin marcar por mí ni por el equipo); si faltan 0 no sale número.
@@ -245,6 +246,7 @@
   }
 
   function pintarDetalle() {
+    botonMapa();
     const d = $('l-detalle');
     const etiqueta = CANTIDAD[$('l-labor').value];
     // conservar lo que ya se escribió
@@ -540,6 +542,7 @@
     $('casos-nl').value = ''; $('casos-np').value = '';
     $('casos-aviso').hidden = true;
     pintarCasos();
+    $('casos-plano').hidden = !planoDeLote(id);
     $('casos').showModal();
     $('casos-cuerpo').scrollTop = 0;
     traerMarcasLote(id);
@@ -1200,6 +1203,89 @@
   });
   $('pr-cargar').addEventListener('click', cargarProyectos);
 
+  // ---------- v1.18: Mapas y planos (ortofotos de Hidratec) ----------
+  // planos/indice.json: lotes { idLote: clave }, proyectos { proyecto: clave }, info { clave: {w, h, zmax, titulo, meta} }
+  // Cada plano está en teselas WebP de 512 px: planos/<clave>/<z>/<x>_<y>.webp (z = zmax es la resolución completa, 200 dpi).
+  let PLANOS = null, mapaL = null, mapaCapa = null, mapaClave = '';
+  const K_PLANOS = 'captura_planos_guardados';
+  async function indicePlanos() {
+    if (PLANOS) return PLANOS;
+    try { const r = await fetch('planos/indice.json', { cache: 'no-cache' }); if (r.ok) PLANOS = await r.json(); } catch (e) { PLANOS = null; }
+    return PLANOS;
+  }
+  function planoDeLote(id) { return (PLANOS && PLANOS.lotes && PLANOS.lotes[id]) || ''; }
+  function planosDe(proyecto) {
+    if (!PLANOS || !proyecto) return [];
+    const o = [];
+    if (PLANOS.proyectos[proyecto]) o.push([PLANOS.proyectos[proyecto], 'Mapa general del proyecto']);
+    lotesDe(proyecto).forEach((l) => { const c = PLANOS.lotes[l.id]; if (c) o.push([c, 'Plano lote ' + loteCorto(l.lote)]); });
+    return o;
+  }
+  function botonMapa() { const b = $('l-mapa'); if (b) b.hidden = !planosDe(fl.proyecto).length; }
+  function guardadosPlanos() { return leer(K_PLANOS, {}); }
+  function cargarLeaflet() {
+    if (window.L) return Promise.resolve();
+    return new Promise((ok, mal) => {
+      const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'css/leaflet.css?v=1.9.4'; document.head.appendChild(c);
+      const s = document.createElement('script'); s.src = 'js/leaflet.js?v=1.9.4'; s.onload = ok; s.onerror = mal; document.head.appendChild(s);
+    });
+  }
+  async function abrirMapa(proyecto, loteId) {
+    await indicePlanos();
+    const o = planosDe(proyecto);
+    if (!o.length) { alert('Este proyecto todavía no tiene mapas en la app.'); return; }
+    $('mapa-sel').innerHTML = o.map((x) => '<option value="' + x[0] + '">' + esc(x[1]) + '</option>').join('');
+    const ini = planoDeLote(loteId) || o[0][0];
+    $('mapa-sel').value = ini;
+    $('mapa').showModal();
+    try { await cargarLeaflet(); } catch (e) { $('mapa-info').textContent = 'Sin señal: el visor de mapas se descarga la primera vez que se abre con conexión.'; return; }
+    verPlano(ini);
+  }
+  function infoPlano(clave) {
+    const i = PLANOS.info[clave], m = i.meta;
+    return i.titulo + (m ? ' · ' + num(m.vivas, 0) + ' palmas · ' + num(m.vacios, 0) + ' vacíos' + (m.lineas ? ' · ' + m.lineas + ' líneas' : '') + (m.area ? ' · ' + num(m.area, 1) + ' ha' : '') : '') +
+      (guardadosPlanos()[clave] ? ' · ✓ guardado sin señal' : '') + '. Acerque con dos dedos para leer línea (rojo) y palma.';
+  }
+  function verPlano(clave) {
+    const i = PLANOS.info[clave]; if (!i || !window.L) return;
+    mapaClave = clave;
+    if (!mapaL) mapaL = L.map('mapa-vista', { crs: L.CRS.Simple, minZoom: 0, maxZoom: i.zmax + 1, zoomSnap: 0.25, attributionControl: false });
+    if (mapaCapa) mapaL.removeLayer(mapaCapa);
+    const b = L.latLngBounds(mapaL.unproject([0, i.h], i.zmax), mapaL.unproject([i.w, 0], i.zmax));
+    mapaL.setMaxZoom(i.zmax + 1);
+    mapaCapa = L.tileLayer('planos/' + clave + '/{z}/{x}_{y}.webp', { tileSize: 512, minZoom: 0, maxZoom: i.zmax + 1, maxNativeZoom: i.zmax, bounds: b, noWrap: true }).addTo(mapaL);
+    mapaL.setMaxBounds(b.pad(0.25));
+    mapaL.invalidateSize();
+    mapaL.fitBounds(b);
+    $('mapa-info').textContent = infoPlano(clave);
+    const g = !!guardadosPlanos()[clave];
+    $('mapa-guardar').disabled = g; $('mapa-guardar').textContent = g ? '✓ Sin señal' : '⬇ Guardar sin señal';
+  }
+  async function guardarPlano(clave) {
+    const i = PLANOS.info[clave], urls = [], btn = $('mapa-guardar');
+    for (let z = 0; z <= i.zmax; z++) {
+      const s = 2 ** (i.zmax - z), w = Math.ceil(i.w / s), h = Math.ceil(i.h / s);
+      for (let x = 0; x < Math.ceil(w / 512); x++) for (let y = 0; y < Math.ceil(h / 512); y++) urls.push('planos/' + clave + '/' + z + '/' + x + '_' + y + '.webp');
+    }
+    if (!('caches' in window)) { alert('Este teléfono no permite guardar el plano.'); return; }
+    const c = await caches.open('planos-v1');
+    let err = 0;
+    btn.disabled = true;
+    for (let k = 0; k < urls.length; k += 6) {
+      await Promise.all(urls.slice(k, k + 6).map((u) => c.match(u).then((r) => r || fetch(u).then((res) => { if (res.ok) return c.put(u, res); err++; })).catch(() => { err++; })));
+      btn.textContent = '⬇ ' + Math.round(Math.min(urls.length, k + 6) * 100 / urls.length) + ' %';
+    }
+    if (err) { btn.disabled = false; btn.textContent = '⬇ Reintentar (' + err + ' sin bajar)'; return; }
+    const g = guardadosPlanos(); g[clave] = Date.now(); guardar(K_PLANOS, g);
+    btn.textContent = '✓ Sin señal';
+    if (mapaClave === clave) $('mapa-info').textContent = infoPlano(clave);
+  }
+  $('l-mapa').addEventListener('click', () => abrirMapa(fl.proyecto, ''));
+  $('casos-plano').addEventListener('click', () => { const l = abierto && lotePorId(abierto.id); if (l) abrirMapa(l.proyecto, l.id); });
+  $('mapa-sel').addEventListener('change', (e) => verPlano(e.target.value));
+  $('mapa-guardar').addEventListener('click', () => { if (mapaClave) guardarPlano(mapaClave); });
+  $('mapa-cerrar').addEventListener('click', () => $('mapa').close());
+
   $('eq-buscar').addEventListener('click', async () => {
     const out = $('eq-palma'), id = $('eq-lote').value, l = $('eq-l').value, p = $('eq-p').value;
     out.hidden = false;
@@ -1251,6 +1337,7 @@
     enviar();
     pintarSemana();
     if (!casos || Date.now() - casos.hora > 30 * 60 * 1000) cargarCasos();
+    indicePlanos().then(botonMapa);
     // lotes al día una vez por día
     if (Date.now() - (sesion.actualizado || 0) > 12 * 3600 * 1000) actualizarLotes();
   }

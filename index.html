@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=1.17">
+<link rel="stylesheet" href="css/app.css?v=1.18">
 </head>
 <body>
 
@@ -87,6 +87,7 @@
       <fieldset class="campo">
         <legend>Proyecto</legend>
         <div class="chips" id="l-proyectos"></div>
+        <button type="button" class="btn-sec btn-mapa" id="l-mapa" hidden>🗺 Mapa y planos del proyecto</button>
       </fieldset>
 
       <fieldset class="campo">
@@ -222,6 +223,16 @@
 </dialog>
 
 <!-- Listado de casos del lote -->
+<dialog id="mapa" class="mapa">
+  <div class="mapa-cab">
+    <select id="mapa-sel" aria-label="Mapa o plano"></select>
+    <button type="button" class="mapa-btn" id="mapa-guardar">⬇ Guardar sin señal</button>
+    <button type="button" class="mapa-btn mapa-cerrar" id="mapa-cerrar">Cerrar</button>
+  </div>
+  <p class="mapa-info" id="mapa-info"></p>
+  <div id="mapa-vista" class="mapa-vista"></div>
+</dialog>
+
 <dialog id="casos" class="casos">
   <div class="casos-cab">
     <button type="button" class="casos-cerrar" id="casos-listo">Listo</button>
@@ -233,6 +244,7 @@
       <span class="casos-ley" id="casos-ley"></span>
     </div>
     <button type="button" class="btn-sec casos-equipo" id="casos-equipo" hidden>Incluir marcas del equipo</button>
+    <button type="button" class="btn-sec casos-plano" id="casos-plano" hidden>🗺 Ver plano del lote</button>
   </div>
   <div class="casos-cuerpo" id="casos-cuerpo"></div>
   <div class="casos-pie">
@@ -249,6 +261,6 @@
 <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
 
 <script src="config.js?v=1.2"></script>
-<script src="js/app.js?v=1.17"></script>
+<script src="js/app.js?v=1.18"></script>
 </body>
 </html>
