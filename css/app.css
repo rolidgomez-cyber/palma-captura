@@ -473,3 +473,8 @@ body.consulta:not(.operario) .solo-envia { display: none !important; }
 .mapa-cerrar { background: var(--chaleco); color: var(--tinta); }
 .mapa-info { margin: 0; padding: 4px 10px 6px; background: var(--palma); color: #CFE0D6; font-size: 12px; }
 .mapa-vista { flex: 1; background: #fff; }
+/* v1.19: 📍 Dónde estoy */
+.mapa-gps-fila { display: flex; gap: 8px; align-items: center; padding: 0 8px 8px; background: var(--palma); }
+.mapa-gps { flex: none; }
+.mapa-gps.activo { background: #1E6FD9; color: #fff; }
+.mapa-gps-info { margin: 0; color: #fff; font-size: 13px; font-weight: 700; line-height: 1.3; }

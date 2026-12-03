@@ -1,5 +1,6 @@
 /* Formulario de campo para líderes · Sanidad Vegetal La Sultana
  * Guarda todo en el teléfono y lo envía a la hoja cuando hay señal.
+ * v1.19 (03/12/2026): revisa línea y palma contra el plan de siembra (planos/lineas.json: líneas por lote y palmas por línea) antes de anotar; 📍 Dónde estoy en los planos con el GPS (georreferencia de los PDF de Hidratec) y, en Y01–Y03, la línea y palma más cercana.
  * v1.18 (01/12/2026): mapas y planos de Hidratec (ortofoto por lote con línea y palma, mapa general por proyecto) en un visor por capas (Leaflet, planos/); se guardan para usar sin señal.
  * v1.17 (26/11/2026): Proyectos con dos tablas (Lotes como la hoja LOTES | Casos activos de PC y Strategus por lote) con subtotal por proyecto, total y filtro por proyecto; tarjetas debajo sin 'solo app'; Strategus activo = sin control en el SIGAIND.
  * v1.16 (25/11/2026): pestaña Equipo (solo coordinador): bloque Proyectos con lotes, has, palmas, casos activos de PC y Strategus por proyecto y por lote (?action=coord&solo=proyectos, coordinador.gs v1.7).
@@ -368,6 +369,7 @@
     const lineasConf = nuevos.map((it) => {
       const l = lotePorId(it.lote);
       const nom = 'Lote ' + loteCorto(l.lote) + ' (' + proyectoCorto(l.proyecto) + ')';
+      const tl = revisarTramo(it.lote, it.tramo); if (tl) avisos.push(nom + ': ' + tl);
       if (etiqueta && it.cantidad > LIMITE_CANTIDAD) avisos.push(nom + ': ' + it.cantidad + ' ' + etiqueta.toLowerCase() + ' es mucho para un día. Revisa el número.');
       const nm = (marcadas[it.lote] || []).length;
       if (labor === 'Control PC' && nm && nm !== it.cantidad) avisos.push(nom + ': marcaste ' + nm + ' palmas con cirugía en el listado y escribiste ' + it.cantidad + ' cirugías.');
@@ -711,7 +713,9 @@
   $('casos-ocultar').addEventListener('change', pintarCasos);
   $('casos-agregar').addEventListener('click', () => {
     const ln = Math.round(Number($('casos-nl').value)), pm = Math.round(Number($('casos-np').value));
-    if (!(ln >= 1 && ln <= 300) || !(pm >= 1 && pm <= 80)) return avisarCasos('Revisa la línea (1 a 300) y la palma (1 a 80).');
+    if (!(ln >= 1 && ln <= 400) || !(pm >= 1 && pm <= 80)) return avisarCasos('Revisa la línea (1 a 400) y la palma (1 a 80).');
+    const rv = revisarLP(abierto.id, ln, pm);
+    if (rv && !confirm(rv + '\n\n¿La anota de todas formas?')) return avisarCasos('No se anotó. Revise la línea y la palma.');
     const mm = marcasDe(abierto.labor, abierto.id), k = ln + '-' + pm;
     if (mm.m[k] && mm.m[k].s === 1) return avisarCasos('Esa palma ya se envió en un reporte.');
     const d = datosLote(abierto.id) || {};
@@ -1203,6 +1207,36 @@
   });
   $('pr-cargar').addEventListener('click', cargarProyectos);
 
+  // ---------- v1.19: plan de siembra (líneas por lote y palmas por línea) ----------
+  // planos/lineas.json: { idLote: { n: líneas, max: palmas de la línea más larga, l: [palmas por línea] (solo con KMZ de Hidratec), f } }
+  // Solo avisa (el líder decide): el número de palma puede pasar el conteo de vivas por los vacíos.
+  const K_LINEAS = 'captura_lineas';
+  let LINEAS = leer(K_LINEAS, null);
+  async function cargarLineas() {
+    try {
+      const r = await fetch('planos/lineas.json', { cache: 'no-cache' });
+      if (r.ok) { LINEAS = await r.json(); guardar(K_LINEAS, LINEAS); }
+    } catch (e) { /* sin señal: queda lo guardado */ }
+  }
+  function revisarLP(id, ln, pm) {
+    const d = LINEAS && LINEAS[id]; if (!d) return '';
+    const nom = 'El lote ' + loteCorto((lotePorId(id) || {}).lote || id);
+    if (ln > d.n) return nom + ' tiene ' + d.n + ' líneas según el plan de siembra. La línea ' + ln + ' no existe.';
+    if (d.l) {
+      const mx = d.l[ln - 1] || 0;
+      if (!mx) return 'La línea ' + ln + ' no tiene palmas en el plano de Hidratec.';
+      if (pm > mx) return 'La línea ' + ln + ' llega hasta la palma ' + mx + ' en el plano de Hidratec. La palma ' + pm + ' no existe.';
+      return '';
+    }
+    if (pm > d.max + 5) return nom + ': la línea más larga tiene ' + d.max + ' palmas según el plan de siembra. Revise la palma ' + pm + '.';
+    return '';
+  }
+  function revisarTramo(id, tramo) {
+    const d = LINEAS && LINEAS[id]; if (!d || !tramo) return '';
+    const malos = (String(tramo).match(/\d+/g) || []).map(Number).filter((n) => n > d.n);
+    return malos.length ? 'en Líneas escribiste ' + malos.join(', ') + ' y el lote tiene ' + d.n + ' líneas.' : '';
+  }
+
   // ---------- v1.18: Mapas y planos (ortofotos de Hidratec) ----------
   // planos/indice.json: lotes { idLote: clave }, proyectos { proyecto: clave }, info { clave: {w, h, zmax, titulo, meta} }
   // Cada plano está en teselas WebP de 512 px: planos/<clave>/<z>/<x>_<y>.webp (z = zmax es la resolución completa, 200 dpi).
@@ -1260,6 +1294,9 @@
     $('mapa-info').textContent = infoPlano(clave);
     const g = !!guardadosPlanos()[clave];
     $('mapa-guardar').disabled = g; $('mapa-guardar').textContent = g ? '✓ Sin señal' : '⬇ Guardar sin señal';
+    $('mapa-gps').hidden = !i.geo;
+    gpsCapas(); gpsCentrado = false;
+    if (gpsUlt) gpsPintar(gpsUlt);
   }
   async function guardarPlano(clave) {
     const i = PLANOS.info[clave], urls = [], btn = $('mapa-guardar');
@@ -1267,6 +1304,7 @@
       const s = 2 ** (i.zmax - z), w = Math.ceil(i.w / s), h = Math.ceil(i.h / s);
       for (let x = 0; x < Math.ceil(w / 512); x++) for (let y = 0; y < Math.ceil(h / 512); y++) urls.push('planos/' + clave + '/' + z + '/' + x + '_' + y + '.webp');
     }
+    if (i.palmas) urls.push('planos/palmas/' + clave + '.json');
     if (!('caches' in window)) { alert('Este teléfono no permite guardar el plano.'); return; }
     const c = await caches.open('planos-v1');
     let err = 0;
@@ -1285,11 +1323,101 @@
   $('mapa-sel').addEventListener('change', (e) => verPlano(e.target.value));
   $('mapa-guardar').addEventListener('click', () => { if (mapaClave) guardarPlano(mapaClave); });
   $('mapa-cerrar').addEventListener('click', () => $('mapa').close());
+  $('mapa').addEventListener('close', gpsParar);
+  $('mapa-gps').addEventListener('click', () => (gpsId === null ? gpsIniciar() : gpsParar()));
+
+  // ---------- v1.19: 📍 Dónde estoy (GPS sobre el plano) ----------
+  // info[clave].geo = [a, b, c, d, e, f]: píxel x = a·lon + b·lat + c, y = d·lon + e·lat + f (resolución completa, zmax).
+  // Sale de la georreferencia de los PDF de Hidratec (MAGNA Colombia Este). En Y01–Y03 (planos/palmas/<clave>.json, del KMZ)
+  // también dice la línea y palma más cercana.
+  let gpsId = null, gpsUlt = null, gpsPunto = null, gpsCirculo = null, gpsCentrado = false;
+  const PALMAS_LOTE = {};
+  function gpsTxt(t) { const e = $('mapa-gps-info'); e.hidden = !t; e.textContent = t || ''; }
+  function gpsCapas() {
+    if (gpsPunto && mapaL) { mapaL.removeLayer(gpsPunto); mapaL.removeLayer(gpsCirculo); }
+    gpsPunto = gpsCirculo = null;
+  }
+  function gpsIniciar() {
+    if (!('geolocation' in navigator)) { gpsTxt('Este teléfono no tiene GPS disponible para la app.'); return; }
+    gpsTxt('📍 Buscando su ubicación… (al aire libre tarda menos)');
+    $('mapa-gps').classList.add('activo'); $('mapa-gps').textContent = '📍 Parar';
+    gpsCentrado = false;
+    gpsId = navigator.geolocation.watchPosition(gpsPintar, (e) => {
+      gpsTxt(e.code === 1 ? 'La app no tiene permiso de ubicación. Actívelo en el navegador (candado de la dirección) y vuelva a tocar 📍.'
+        : 'No se pudo leer el GPS. Revise que la ubicación del teléfono esté encendida.');
+      if (e.code === 1) gpsParar(true);
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  }
+  function gpsParar(dejarTxt) {
+    if (gpsId !== null) navigator.geolocation.clearWatch(gpsId);
+    gpsId = null; gpsUlt = null; gpsCapas();
+    const b = $('mapa-gps'); if (b) { b.classList.remove('activo'); b.textContent = '📍 Dónde estoy'; }
+    if (dejarTxt !== true) gpsTxt('');
+  }
+  function aPixel(g, lon, lat) { return [g[0] * lon + g[1] * lat + g[2], g[3] * lon + g[4] * lat + g[5]]; }
+  function dentro(i, xy) { return xy[0] >= 0 && xy[1] >= 0 && xy[0] <= i.w && xy[1] <= i.h; }
+  // otro plano (de lote) donde sí cae el punto: el de centro más cercano
+  function planoConPunto(lon, lat) {
+    let mejor = '', dm = Infinity;
+    Object.keys(PLANOS.info).forEach((c) => {
+      const i = PLANOS.info[c]; if (!i.geo || /^mapa/.test(c)) return;
+      const xy = aPixel(i.geo, lon, lat); if (!dentro(i, xy)) return;
+      const d = Math.hypot(xy[0] / i.w - 0.5, xy[1] / i.h - 0.5); if (d < dm) { dm = d; mejor = c; }
+    });
+    return mejor;
+  }
+  async function palmasDe(clave) {
+    if (PALMAS_LOTE[clave]) return PALMAS_LOTE[clave];
+    try { const r = await fetch('planos/palmas/' + clave + '.json'); if (r.ok) PALMAS_LOTE[clave] = await r.json(); } catch (e) { /* sin señal y sin guardar */ }
+    return PALMAS_LOTE[clave] || null;
+  }
+  async function gpsPintar(pos) {
+    gpsUlt = pos;
+    const i = PLANOS && PLANOS.info[mapaClave]; if (!i || !mapaL) return;
+    const lon = pos.coords.longitude, lat = pos.coords.latitude, acc = Math.round(pos.coords.accuracy || 0);
+    if (!i.geo) { gpsTxt('Este plano no tiene coordenadas. Elija el plano de un lote.'); return; }
+    const xy = aPixel(i.geo, lon, lat);
+    const prec = acc ? ' · precisión ±' + acc + ' m' : '';
+    if (!dentro(i, xy)) {
+      gpsCapas();
+      const otro = planoConPunto(lon, lat);
+      const nom = otro && Object.keys(PLANOS.lotes).find((id) => PLANOS.lotes[id] === otro);
+      gpsTxt('📍 Usted está fuera de este plano' + (nom ? '. Está en el plano del lote ' + loteCorto(nom.split(' · ')[1] || nom) + ' (' + proyectoCorto(nom.split(' · ')[0]) + '): elíjalo arriba.' : '.') + prec);
+      return;
+    }
+    const ll = mapaL.unproject(xy, i.zmax);
+    const ppm = Math.hypot(i.geo[1], i.geo[4]) / 110574;             // píxeles por metro (resolución completa)
+    const r = Math.max(acc, 3) * ppm / Math.pow(2, i.zmax);           // radio en unidades del visor
+    if (!gpsPunto) {
+      gpsCirculo = L.circle(ll, { radius: r, color: '#1E6FD9', weight: 1, fillColor: '#1E6FD9', fillOpacity: 0.15, interactive: false }).addTo(mapaL);
+      gpsPunto = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#1E6FD9', fillOpacity: 1, interactive: false }).addTo(mapaL);
+    } else { gpsPunto.setLatLng(ll); gpsCirculo.setLatLng(ll); gpsCirculo.setRadius(r); }
+    if (!gpsCentrado) { gpsCentrado = true; mapaL.setView(ll, Math.max(mapaL.getZoom(), i.zmax - 1)); }
+    let t = '📍 Usted está aquí (punto azul)' + prec;
+    if (i.palmas) {
+      const P = await palmasDe(mapaClave);
+      if (P) {
+        const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110574, d = P.d;
+        const dx0 = (lon - P.lon0) * 1e6, dy0 = (lat - P.lat0) * 1e6;
+        let best = -1, bd = Infinity;
+        for (let k = 0; k < d.length; k += 5) {
+          const ex = (d[k + 3] - dx0) * kx / 1e6, ey = (d[k + 4] - dy0) * ky / 1e6, dd = ex * ex + ey * ey;
+          if (dd < bd) { bd = dd; best = k; }
+        }
+        const m = Math.round(Math.sqrt(bd));
+        if (best >= 0 && m <= 25) t = '📍 Más cerca: línea ' + d[best] + ', palma ' + d[best + 1] + (d[best + 2] ? '' : ' (vacío)') + ' · a ' + m + ' m' + prec;
+        else t += ' · fuera de las palmas del lote';
+      }
+    }
+    gpsTxt(t);
+  }
 
   $('eq-buscar').addEventListener('click', async () => {
     const out = $('eq-palma'), id = $('eq-lote').value, l = $('eq-l').value, p = $('eq-p').value;
     out.hidden = false;
     if (!id || !l || !p) { out.innerHTML = '<p class="form-error">Escriba lote, línea y palma.</p>'; return; }
+    const rvb = revisarLP(id, Number(l), Number(p));
+    if (rvb && !confirm(rvb + '\n\n¿Buscar de todas formas?')) { out.innerHTML = '<p class="form-error">' + esc(rvb) + '</p>'; return; }
     if (!navigator.onLine) { out.innerHTML = '<p class="nota">Sin señal.</p>'; return; }
     out.innerHTML = '<p class="nota">Buscando…</p>';
     try {
@@ -1338,6 +1466,7 @@
     pintarSemana();
     if (!casos || Date.now() - casos.hora > 30 * 60 * 1000) cargarCasos();
     indicePlanos().then(botonMapa);
+    cargarLineas();
     // lotes al día una vez por día
     if (Date.now() - (sesion.actualizado || 0) > 12 * 3600 * 1000) actualizarLotes();
   }
