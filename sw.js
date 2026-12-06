@@ -1,7 +1,7 @@
 /* Guarda el formulario en el teléfono para que abra sin señal. */
-const CACHE = 'captura-v1.20';
+const CACHE = 'captura-v1.21';
 const PLANOS = 'planos-v1';   // v1.18: teselas de mapas y visor Leaflet (no cambian): primero lo guardado
-const ARCHIVOS = ['./', './index.html', './css/app.css?v=1.20', './config.js?v=1.2', './js/app.js?v=1.20',
+const ARCHIVOS = ['./', './index.html', './css/app.css?v=1.21', './config.js?v=1.2', './js/app.js?v=1.21',
   './manifest.json', './planos/lineas.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

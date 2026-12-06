@@ -1,5 +1,6 @@
 /* Formulario de campo para líderes · Sanidad Vegetal La Sultana
  * Guarda todo en el teléfono y lo envía a la hoja cuando hay señal.
+ * v1.21 (06/12/2026): Recorrido de verificación en Hallazgos (lo arma el computador a las 3 p. m. para el día siguiente: bloques de 4 líneas donde trabajó cada operario; ✓ conforme / ✗ hallazgo / ? no la encontré, sin señal) y 'Enviar al operario': solo ese hallazgo le llega a la persona en su app con la foto, y ella responde 'Ya lo corregí' (hallazgos.gs v1.1).
  * v1.20 (05/12/2026): pestaña Hallazgos, solo con el PIN del coordinador: sus hallazgos de supervisión con lote, línea, palma, GPS, hasta 3 fotos livianas, responsable, fecha límite y seguimiento (Abierto / En proceso / Cerrado). Funciona sin señal: las fotos esperan en el teléfono (IndexedDB) y se mandan una por una al puente v2.30 (accion=hallazgo), que las guarda en un libro APARTE y en su Drive; nada va a RENDIMIENTO_SEMANAL.
  * v1.19 (03/12/2026): revisa línea y palma contra el plan de siembra (planos/lineas.json: líneas por lote y palmas por línea) antes de anotar; 📍 Dónde estoy en los planos con el GPS (georreferencia de los PDF de Hidratec) y, en Y01–Y03, la línea y palma más cercana.
  * v1.18 (01/12/2026): mapas y planos de Hidratec (ortofoto por lote con línea y palma, mapa general por proyecto) en un visor por capas (Leaflet, planos/); se guardan para usar sin señal.
@@ -19,7 +20,7 @@
   'use strict';
 
   const K = { cfg: 'captura_cfg', sesion: 'captura_sesion', cola: 'captura_cola', enviados: 'captura_enviados', ultimo: 'captura_ultimo',
-             casos: 'captura_casos', marcas: 'captura_marcas', proyectos: 'captura_proyectos', hz: 'captura_hallazgos' };
+             casos: 'captura_casos', marcas: 'captura_marcas', proyectos: 'captura_proyectos', hz: 'captura_hallazgos', hzMio: 'captura_hz_mios' };
   const CANTIDAD = { 'Control PC': 'Cirugías', 'Control Strategus': 'Controles / galerías' };
   const MAX_ENVIADOS = 150;
   const LIMITE_CANTIDAD = 300;   // cirugías o controles por lote en un día
@@ -1057,7 +1058,7 @@
   const nh = { tipo: '', fotos: [], gps: null };              // formulario nuevo
   const sg = { id: '', estado: '', fotos: [] };               // ventana de seguimiento
 
-  function esH(it) { return !!it && (it.tipo === 'hallazgo' || it.tipo === 'seguimiento'); }
+  function esH(it) { return !!it && ['hallazgo', 'seguimiento', 'verificacion', 'corregido'].includes(it.tipo); }   // v1.21: van por accion=hallazgo
 
   // --- fotos en el teléfono (IndexedDB) ---
   let idbP = null;
@@ -1162,7 +1163,7 @@
   }
   function vista() {
     const datos = (hz && hz.datos ? hz.datos : []).map((o) => Object.assign({}, o, { seg: (o.seg || []).slice() }));
-    cola.filter(esH).forEach((it) => aplicar(datos, it, true));
+    cola.filter((it) => it.tipo === 'hallazgo' || it.tipo === 'seguimiento').forEach((it) => aplicar(datos, it, true));
     return datos;
   }
 
@@ -1174,7 +1175,7 @@
     try {
       const r = await pedir(urlPuente() + '?action=hallazgos&pin=' + encodeURIComponent(sesion.pin), null, 40000);
       if (!r.ok) { $('hz-estado').textContent = r.error || 'No se pudo leer el libro de hallazgos.'; return; }
-      hz = { hora: Date.now(), datos: r.hallazgos || [], libro: r.libro || '' };
+      hz = { hora: Date.now(), datos: r.hallazgos || [], libro: r.libro || '', recorrido: r.recorrido || null, verificadas: r.verificadas || [], destinatarios: r.destinatarios || [] };
       guardar(K.hz, hz);
       $('hz-estado').textContent = '';
     } catch (e) {
@@ -1192,6 +1193,7 @@
   // --- lista ---
   function pintarHallazgos() {
     if (!esCoord()) return;
+    pintarRecorrido();
     const todos = vista();
     const abiertos = todos.filter((o) => o.estado !== 'Cerrado');
     const venc = abiertos.filter((o) => diasVencido(o) > 0);
@@ -1271,6 +1273,18 @@
     const sp = $('hz-proyecto');
     if (sp.options.length <= 1) proyectos().forEach((p) => sp.appendChild(el('option', { value: p, text: proyectoCorto(p) })));
     lotesHz();
+    const sd = $('hz-dest'); sd.innerHTML = '<option value="">Elija la persona</option>';
+    ((hz && hz.destinatarios) || []).forEach((n) => sd.appendChild(el('option', { value: n, text: n })));
+    if (nh.ctx) {                                    // v1.21: viene del recorrido, ya lleno
+      $('hz-proyecto').value = nh.ctx.proyecto; lotesHz(); $('hz-lote').value = nh.ctx.lote;
+      $('hz-linea').value = nh.ctx.l || ''; $('hz-palma').value = nh.ctx.p || '';
+      $('hz-resp').value = nh.ctx.dest || nh.ctx.op || '';
+      if (nh.ctx.dest) { if (![...sd.options].some((o) => o.value === nh.ctx.dest)) sd.appendChild(el('option', { value: nh.ctx.dest, text: nh.ctx.dest })); sd.value = nh.ctx.dest; }
+      if (!nh.tipo) nh.tipo = 'Calidad de la labor';
+      [...$('hz-tipos').children].forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.t === nh.tipo)));
+      $('hz-form').querySelector('.hz-form-tit').textContent = 'Hallazgo · ' + lugar({ lote: nh.ctx.lote, linea: nh.ctx.l, palma: nh.ctx.p });
+    } else $('hz-form').querySelector('.hz-form-tit').textContent = 'Nuevo hallazgo';
+    $('hz-compartir').checked = false; $('hz-dest-campo').hidden = true;
     $('hz-error').textContent = '';
     // si ya tiene permiso de ubicación, la toma sola
     if (!nh.gps && navigator.permissions) navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted') tomarGps(); }).catch(() => {});
@@ -1278,8 +1292,9 @@
   }
   function cerrarFormHz() {
     $('hz-form').hidden = true; $('hz-nuevo-btn').hidden = false;
-    nh.tipo = ''; nh.fotos = []; nh.gps = null;
+    nh.tipo = ''; nh.fotos = []; nh.gps = null; nh.ctx = null;
     ['hz-desc', 'hz-resp', 'hz-linea', 'hz-palma', 'hz-limite'].forEach((id) => { $(id).value = ''; });
+    $('hz-compartir').checked = false; $('hz-dest-campo').hidden = true;
     $('hz-proyecto').value = ''; lotesHz();
     pintarMinis(nh.fotos, $('hz-miniaturas'));
     $('hz-gps-txt').textContent = 'Sin ubicación'; $('hz-gps-txt').classList.remove('ok');
@@ -1306,6 +1321,14 @@
     cerrarFormHz();
   });
   $('hz-proyecto').addEventListener('change', lotesHz);
+  $('hz-compartir').addEventListener('change', () => {
+    $('hz-dest-campo').hidden = !$('hz-compartir').checked;
+    if ($('hz-compartir').checked && !$('hz-dest').value) {
+      const r = $('hz-resp').value.trim().toLowerCase();
+      const o = [...$('hz-dest').options].find((x) => x.value && x.value.toLowerCase() === r);
+      if (o) $('hz-dest').value = o.value;
+    }
+  });
   $('hz-gps-btn').addEventListener('click', tomarGps);
   $('hz-tipos').addEventListener('click', (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
@@ -1329,10 +1352,13 @@
     const loteId = $('hz-lote').value, l = loteId ? lotePorId(loteId) : null;
     const it = { uid: uid(), tipo: 'hallazgo', id: idHallazgo(), fecha: ahoraIso(fecha), proyecto: $('hz-proyecto').value, lote: loteId,
       linea: $('hz-linea').value.trim(), palma: $('hz-palma').value.trim(), tipoHallazgo: nh.tipo, descripcion: desc,
-      responsable: $('hz-resp').value.trim(), limite: limite, gps: nh.gps };
+      responsable: $('hz-resp').value.trim(), limite: limite, gps: nh.gps,
+      compartir: $('hz-compartir').checked, destinatario: $('hz-compartir').checked ? $('hz-dest').value : '' };
+    if (it.compartir && !it.destinatario) return (err.textContent = 'Elija a quién le envía el hallazgo, o quite "Enviar al operario".');
     const ok = await confirmar('Hallazgo, ' + fechaCorta(fecha), ['<b>' + esc(nh.tipo) + '</b> · ' + esc(lugar(it)) + '<br>' + esc(desc) +
       (it.responsable ? '<br>👤 ' + esc(it.responsable) : '') + (limite ? '<br>📅 para ' + esc(fechaCorta(limite)) : '') +
-      '<br>' + (nh.gps ? '📍 con ubicación' : 'sin ubicación') + ' · 📷 ' + nh.fotos.length], []);
+      '<br>' + (nh.gps ? '📍 con ubicación' : 'sin ubicación') + ' · 📷 ' + nh.fotos.length +
+      (it.compartir ? '<br>📲 Se le envía a <b>' + esc(it.destinatario) + '</b>' : '<br>🔒 Solo usted lo ve')], []);
     if (!ok) return;
     try { it._fotos = await guardarFotos(it.uid, nh.fotos); } catch (e) { return (err.textContent = 'El teléfono no pudo guardar las fotos. Quite alguna e intente otra vez.'); }
     it._txt = 'Hallazgo: ' + nh.tipo + ' · ' + lugar(it);
@@ -1340,9 +1366,12 @@
     it._creado = Date.now();
     cola.push(it);
     if (!guardar(K.cola, cola)) { cola.pop(); it._fotos.forEach(idbBorrar); return; }
+    if (nh.ctx) marcarPalmas(nh.ctx.parada, [{ l: nh.ctx.l, p: nh.ctx.p, op: nh.ctx.op, lab: nh.ctx.lab, res: 'Hallazgo', id: it.id }]);   // v1.21
+    const vuelve = nh.ctx && nh.ctx.parada;
     cerrarFormHz();
     pintarHallazgos(); pintarEstado();
-    avisar('Hallazgo guardado.');
+    avisar('Hallazgo guardado' + (it.compartir ? ' y se enviará a ' + it.destinatario : '') + '.');
+    if (vuelve) { const c = document.querySelector('[data-parada="' + vuelve + '"]'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     enviar();
   });
 
@@ -1391,9 +1420,9 @@
 
   // --- envío: uno por uno, con sus fotos ---
   async function enviarH(forzar) {
-    if (enviandoH || !sesion || !urlPuente() || !esCoord() || !navigator.onLine) return;
+    if (enviandoH || !sesion || !urlPuente() || !navigator.onLine) return;
     if (forzar) cola.forEach((it) => { if (esH(it)) delete it._error; });
-    const pend = cola.filter((it) => esH(it) && !it._error);
+    const pend = cola.filter((it) => esH(it) && !it._error && (esCoord() || it.tipo === 'corregido'));
     if (!pend.length) return;
     enviandoH = true; pintarEstado();
     let llegaron = 0;
@@ -1415,7 +1444,9 @@
           continue;
         }
         cola = cola.filter((x) => x !== it);
-        if (hz && hz.datos) { aplicar(hz.datos, it, false); guardar(K.hz, hz); }   // se ve enseguida aunque no haya recargado
+        if (hz && hz.datos && (it.tipo === 'hallazgo' || it.tipo === 'seguimiento')) { aplicar(hz.datos, it, false); guardar(K.hz, hz); }   // se ve enseguida aunque no haya recargado
+        if (hz && it.tipo === 'verificacion') { (it.palmas || []).forEach((x) => (hz.verificadas = hz.verificadas || []).push({ parada: it.parada, l: String(x.l), p: String(x.p), op: x.op, res: x.res, id: x.id || '' })); guardar(K.hz, hz); }
+        if (it.tipo === 'corregido' && misHz) { const o = misHz.datos.find((x) => x.id === it.hallazgo); if (o) { o.respuesta = 'Enviada'; o.estado = o.estado === 'Cerrado' ? o.estado : 'En proceso'; } guardar(K.hzMio, misHz); }
         enviados = [{ uid: it.uid, tipo: it.tipo, fecha: it.fecha, _txt: it._txt, _sub: it._sub, _enviado: Date.now() }].concat(enviados).slice(0, MAX_ENVIADOS);
         guardar(K.cola, cola); guardar(K.enviados, enviados);
         for (const k of (it._fotos || [])) await idbBorrar(k);
@@ -1425,13 +1456,195 @@
       enviandoH = false;
       pintarEstado(); pintarEnvios();
       if (llegaron) {
-        if (forzar) avisar(llegaron === 1 ? '1 hallazgo llegó al libro.' : llegaron + ' hallazgos llegaron al libro.');
-        if (!$('hz-lista').closest('.panel').hidden) cargarHallazgos(); else pintarHallazgos();
+        if (forzar) avisar(llegaron === 1 ? '1 envío llegó al libro de hallazgos.' : llegaron + ' envíos llegaron al libro de hallazgos.');
+        if (esCoord()) { if (!$('hz-lista').closest('.panel').hidden) cargarHallazgos(); else pintarHallazgos(); } else pintarMisHz();
         // si quedó un seguimiento esperando a su hallazgo, otra vuelta
         if (cola.some((it) => it.tipo === 'seguimiento' && !it._error)) setTimeout(() => enviarH(), 1500);
       }
     }
   }
+
+  // =====================================================================
+  // ---------- v1.21: RECORRIDO DE VERIFICACIÓN (coordinador) ----------
+  // hz.recorrido = {fecha, generado, paradas:[{orden, proyecto, lote, lineas:'L75-L78', min, acum, alertas, labores:[{motivo, operario, dest}],
+  //                palmas:[{l, p, op, dest, lab, que, alerta}]}]}; hz.verificadas = [{parada, l, p, op, res, id}] (ya en el libro).
+  const RC_HORAS = 4;
+  const RC_ICONO = { 'Conforme': '✓', 'Hallazgo': '✗', 'No encontrada': '?' };
+  function claveV(parada, l, p, op) { return parada + '|' + l + '|' + p + '|' + String(op || '').toLowerCase(); }
+  function marcasRecorrido() {
+    const m = {};
+    ((hz && hz.verificadas) || []).forEach((v) => { m[claveV(v.parada, v.l, v.p, v.op)] = v.res; });
+    cola.filter((it) => it.tipo === 'verificacion').forEach((it) => (it.palmas || []).forEach((x) => { m[claveV(it.parada, x.l, x.p, x.op)] = x.res; }));
+    return m;
+  }
+  function idParada(rc, p) { return rc.fecha + '#' + p.orden; }
+  function marcarPalmas(parada, palmas) {
+    const rc = hz && hz.recorrido; if (!rc || !palmas.length) return;
+    const p = rc.paradas.find((x) => idParada(rc, x) === parada); if (!p) return;
+    const it = { uid: uid(), tipo: 'verificacion', fecha: rc.fecha, parada: parada, lote: p.lote, palmas: palmas.map((x) => ({ l: x.l, p: x.p, op: x.op, lab: x.lab, res: x.res, id: x.id || '' })),
+      _creado: Date.now() };
+    const n = palmas.length, r = palmas[0].res;
+    it._txt = 'Verificación ' + lugar({ lote: p.lote }) + ' ' + p.lineas;
+    it._sub = n === 1 ? 'L' + palmas[0].l + '-P' + palmas[0].p + ': ' + r : n + ' palmas ' + r.toLowerCase();
+    cola.push(it);
+    if (!guardar(K.cola, cola)) { cola.pop(); return; }
+    pintarRecorrido(); pintarEstado();
+    enviar();
+  }
+  function pintarRecorrido() {
+    const caja = $('rc'), rc = hz && hz.recorrido;
+    if (!rc || !rc.paradas || !rc.paradas.length) {
+      $('rc-tit').textContent = 'Recorrido de verificación';
+      $('rc-resumen').textContent = 'Todavía no hay recorrido. El computador lo arma después de la descarga de las 3 p. m. para el día siguiente; toque Actualizar en la tarde.';
+      $('rc-lista').innerHTML = ''; $('rc-guardar').hidden = true;
+      return;
+    }
+    $('rc-guardar').hidden = false;
+    const m = marcasRecorrido();
+    const dia = new Date(rc.fecha + 'T12:00').toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' });
+    $('rc-tit').textContent = 'Recorrido del ' + dia;
+    let tot = 0, hechas = 0, hzN = 0;
+    rc.paradas.forEach((p) => p.palmas.forEach((x) => { tot++; const r = m[claveV(idParada(rc, p), x.l, x.p, x.op)]; if (r) hechas++; if (r === 'Hallazgo') hzN++; }));
+    const dentro = rc.paradas.filter((p) => p.acum <= RC_HORAS * 60).length;
+    $('rc-resumen').textContent = rc.paradas.length + ' paradas (' + dentro + ' caben en ' + RC_HORAS + ' h) · ' + hechas + ' de ' + tot + ' palmas revisadas · ✗ ' + hzN +
+      ' hallazgos. Usted decide en campo cuáles hace.';
+    const c = $('rc-lista'); c.innerHTML = '';
+    rc.paradas.forEach((p) => {
+      const pid = idParada(rc, p);
+      const marc = p.palmas.filter((x) => m[claveV(pid, x.l, x.p, x.op)]).length;
+      const card = el('article', { class: 'rc-card' + (marc === p.palmas.length && p.palmas.length ? ' rc-hecha' : '') + (p.acum > RC_HORAS * 60 ? ' rc-extra' : ''), 'data-parada': pid });
+      let h = '<div class="rc-cab"><span class="rc-num">' + p.orden + '</span><b>' + esc(lugar({ lote: p.lote })) + ' · ' + esc(p.lineas.replace('-', ' a ')) + '</b>' +
+        '<span class="rc-min">' + p.min + ' min · ' + Math.floor(p.acum / 60) + ' h ' + String(p.acum % 60).padStart(2, '0') + '</span></div>' +
+        '<p class="rc-calles">Entre por la calle de las 2 primeras líneas y salga por la de las 2 últimas.</p>' +
+        p.labores.map((l) => '<p class="rc-mot">' + esc(l.motivo) + (l.dest ? ' <span class="hz-tag">📲 ' + esc(l.dest) + '</span>' : '') + '</p>').join('') +
+        (p.alertas ? '<p class="rc-alerta">⚠ ' + p.alertas + ' cirugías sin respaldo en censo: revíselas primero</p>' : '') +
+        '<details class="rc-det"' + (marc && marc < p.palmas.length ? ' open' : '') + '><summary>Palmas (' + marc + ' de ' + p.palmas.length + ' revisadas)</summary><ol class="rc-palmas">' +
+        p.palmas.map((x, i) => {
+          const r = m[claveV(pid, x.l, x.p, x.op)] || '';
+          return '<li class="rc-palma' + (r ? ' r-' + (r === 'Conforme' ? 'ok' : r === 'Hallazgo' ? 'hz' : 'nf') : '') + (x.alerta ? ' rc-sosp' : '') + '">' +
+            '<div class="rc-pt"><b>L' + x.l + '-P' + x.p + '</b> ' + esc(x.que) + '<br><small>' + esc(x.op) + (x.alerta ? ' · ⚠ ' + esc(x.alerta) : '') + '</small></div>' +
+            '<div class="rc-bt">' + ['Conforme', 'Hallazgo', 'No encontrada'].map((res) =>
+              '<button type="button" data-i="' + i + '" data-r="' + res + '" aria-pressed="' + String(r === res) + '" title="' + res + '">' + RC_ICONO[res] + '</button>').join('') + '</div></li>';
+        }).join('') + '</ol>' +
+        '<div class="rc-acc"><button type="button" class="btn-sec" data-todo="1">✓ Lo que falta, conforme</button>' +
+        '<button type="button" class="btn-sec" data-nuevo="1">＋ Otro hallazgo en el bloque</button></div></details>' +
+        '<div class="rc-acc"><button type="button" class="btn-sec" data-plano="1">🗺 Plano y 📍</button></div>';
+      card.innerHTML = h;
+      c.appendChild(card);
+    });
+  }
+  $('rc-lista').addEventListener('click', (ev) => {
+    const card = ev.target.closest('[data-parada]'); if (!card) return;
+    const rc = hz && hz.recorrido; const pid = card.dataset.parada;
+    const p = rc && rc.paradas.find((x) => idParada(rc, x) === pid); if (!p) return;
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.plano) { abrirMapa(p.proyecto, p.lote); return; }
+    const base = { parada: pid, proyecto: p.proyecto, lote: p.lote };
+    if (b.dataset.nuevo) {
+      const l0 = p.labores[0] || {};
+      nh.ctx = Object.assign(base, { l: '', p: '', op: l0.operario || '', dest: l0.dest || '', lab: '' });
+      abrirFormHz(); return;
+    }
+    if (b.dataset.todo) {
+      const m = marcasRecorrido();
+      const faltan = p.palmas.filter((x) => !m[claveV(pid, x.l, x.p, x.op)]);
+      if (!faltan.length) { avisar('Ya están todas revisadas.'); return; }
+      if (!confirm('¿Marcar como conformes las ' + faltan.length + ' palmas que faltan de esta parada?')) return;
+      marcarPalmas(pid, faltan.map((x) => Object.assign({}, x, { res: 'Conforme' })));
+      avisar(faltan.length + ' palmas conformes.');
+      return;
+    }
+    if (b.dataset.r) {
+      const x = p.palmas[Number(b.dataset.i)]; if (!x) return;
+      if (b.dataset.r === 'Hallazgo') { nh.ctx = Object.assign(base, { l: x.l, p: x.p, op: x.op, dest: x.dest || '', lab: x.lab }); abrirFormHz(); return; }
+      marcarPalmas(pid, [Object.assign({}, x, { res: b.dataset.r })]);
+    }
+  });
+  $('rc-guardar').addEventListener('click', async () => {
+    const rc = hz && hz.recorrido; if (!rc) return;
+    if (!navigator.onLine) { avisar('Sin señal: guarde los planos cuando tenga wifi.'); return; }
+    const btn = $('rc-guardar');
+    await indicePlanos();
+    try { await cargarLeaflet(); } catch (e) { /* lo reintenta al abrir el plano */ }
+    const claves = [...new Set(rc.paradas.map((p) => planoDeLote(p.lote)).filter(Boolean))];
+    const sin = [...new Set(rc.paradas.filter((p) => !planoDeLote(p.lote)).map((p) => lugar({ lote: p.lote })))];
+    if (!claves.length) { avisar('Los lotes de este recorrido todavía no tienen plano en la app.'); return; }
+    for (let i = 0; i < claves.length; i++) {
+      btn.disabled = true; btn.textContent = '⬇ ' + (i + 1) + ' de ' + claves.length + '…';
+      await guardarPlano(claves[i], btn);
+    }
+    btn.disabled = false; btn.textContent = '✓ Planos guardados';
+    avisar(claves.length + ' planos listos sin señal' + (sin.length ? '. Sin plano todavía: ' + sin.join(', ') : '') + '.');
+  });
+
+  // ---------- v1.21: HALLAZGOS PARA USTED (líderes y operarios) ----------
+  let misHz = leer(K.hzMio, null);          // {hora, datos:[{id, fecha, lote, linea, palma, tipo, descripcion, limite, estado, respuesta, foto, notas}]}
+  const cr = { id: '', fotos: [] };
+  async function cargarMisHz() {
+    if (!sesion || esCoord() || !navigator.onLine || !urlPuente()) { pintarMisHz(); return; }
+    try {
+      const r = await pedir(urlPuente() + '?action=hallazgos&pin=' + encodeURIComponent(sesion.pin), null, 40000);
+      if (r && r.ok) { misHz = { hora: Date.now(), datos: r.paraMi || [] }; guardar(K.hzMio, misHz); }
+    } catch (e) { /* queda lo guardado */ }
+    pintarMisHz();
+  }
+  function pintarMisHz() {
+    const caja = $('mis-hz');
+    if (!sesion || esCoord()) { caja.hidden = true; return; }
+    const datos = (misHz && misHz.datos) || [];
+    const pend = new Set(cola.filter((it) => it.tipo === 'corregido').map((it) => it.hallazgo));
+    const abiertos = datos.filter((o) => o.estado !== 'Cerrado');
+    caja.hidden = !datos.length;
+    if (!datos.length) return;
+    $('mis-hz-tit').textContent = abiertos.length ? '🔎 ' + abiertos.length + (abiertos.length === 1 ? ' hallazgo para corregir' : ' hallazgos para corregir') : '🔎 Hallazgos cerrados';
+    const c = $('mis-hz-lista'); c.innerHTML = '';
+    datos.slice().sort((a, b) => (a.estado === 'Cerrado') - (b.estado === 'Cerrado') || String(b.fecha).localeCompare(String(a.fecha))).forEach((o) => {
+      const card = el('article', { class: 'hz-card mio' + (o.estado === 'Cerrado' ? ' hz-cerrado' : o.estado === 'En proceso' ? ' hz-proceso' : '') });
+      const dv = o.limite && o.estado !== 'Cerrado' ? diasAtras(o.limite) : null;
+      let h = (o.foto ? '<img class="mio-foto" src="' + o.foto + '" alt="Foto del hallazgo">' : '') +
+        '<div class="hz-cab"><b>' + esc(o.tipo || 'Hallazgo') + '</b><span class="hz-est">' + (HZ_ICONO[o.estado] || '') + ' ' + esc(o.estado) + '</span></div>' +
+        '<p class="hz-lugar">' + esc(lugar(o)) + ' · ' + esc(fechaHora(o.fecha)) + '</p>' +
+        '<p class="hz-desc">' + esc(o.descripcion) + '</p>' +
+        (o.limite ? '<p class="hz-meta">📅 Para ' + esc(fechaCorta(o.limite)) + (dv > 0 ? ' <span class="hz-tag venc">vencido hace ' + dv + ' d</span>' : dv === 0 ? ' <span class="hz-tag venc">vence hoy</span>' : '') + '</p>' : '') +
+        (o.notas || []).slice(-2).map((n) => '<p class="hz-ult">' + esc(fechaHora(n.fecha)) + ': ' + esc(n.nota) + '</p>').join('');
+      if (o.estado === 'Cerrado') h += '<p class="mio-ok">🟢 El coordinador lo cerró.</p>';
+      else if (pend.has(o.id)) h += '<p class="mio-ok">⏳ Respuesta guardada; se envía cuando haya señal.</p>';
+      else if (o.respuesta) h += '<p class="mio-ok">✅ Usted respondió que lo corrigió. El coordinador lo revisa y lo cierra.</p>' +
+        '<div class="hz-acc"><button type="button" class="btn-sec" data-corr="' + esc(o.id) + '">Responder otra vez</button></div>';
+      else h += '<div class="hz-acc"><button type="button" class="btn-principal" data-corr="' + esc(o.id) + '">✓ Ya lo corregí</button></div>';
+      card.innerHTML = h;
+      c.appendChild(card);
+    });
+  }
+  $('mis-hz-lista').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-corr]'); if (!b) return;
+    const o = ((misHz && misHz.datos) || []).find((x) => x.id === b.dataset.corr); if (!o) return;
+    cr.id = o.id; cr.fotos = [];
+    $('hz-corr-sub').textContent = lugar(o) + ' — ' + String(o.descripcion).slice(0, 120);
+    $('hz-corr-nota').value = ''; $('hz-corr-error').textContent = '';
+    pintarMinis(cr.fotos, $('hz-corr-miniaturas'));
+    $('hz-corr').showModal();
+  });
+  $('hz-corr-foto').addEventListener('change', async (ev) => { cr.fotos = []; await agregarFotos(ev.target, cr.fotos, $('hz-corr-miniaturas')); });
+  $('hz-corr-miniaturas').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-i]'); if (!b) return;
+    cr.fotos.splice(Number(b.dataset.i), 1); pintarMinis(cr.fotos, $('hz-corr-miniaturas'));
+  });
+  $('hz-corr-cancelar').addEventListener('click', () => $('hz-corr').close());
+  $('hz-corr-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const it = { uid: uid(), tipo: 'corregido', hallazgo: cr.id, fecha: ahoraIso(), nota: $('hz-corr-nota').value.trim() };
+    try { it._fotos = await guardarFotos(it.uid, cr.fotos.slice(0, 1)); } catch (e) { $('hz-corr-error').textContent = 'El teléfono no pudo guardar la foto.'; return; }
+    it._txt = 'Hallazgo ' + cr.id + ': ya lo corregí';
+    it._sub = fechaCorta(hoy()) + (it.nota ? ', ' + it.nota.slice(0, 60) : '') + (it._fotos.length ? ' · 📷' : '');
+    it._creado = Date.now();
+    cola.push(it);
+    if (!guardar(K.cola, cola)) { cola.pop(); it._fotos.forEach(idbBorrar); return; }
+    $('hz-corr').close();
+    pintarMisHz(); pintarEstado();
+    avisar('Respuesta guardada. Le llega al coordinador.');
+    enviar();
+  });
 
   // ---------- Arranque ----------
   function pintarCabecera() {
@@ -1700,8 +1913,8 @@
     gpsCapas(); gpsCentrado = false;
     if (gpsUlt) gpsPintar(gpsUlt);
   }
-  async function guardarPlano(clave) {
-    const i = PLANOS.info[clave], urls = [], btn = $('mapa-guardar');
+  async function guardarPlano(clave, boton) {
+    const i = PLANOS.info[clave], urls = [], btn = boton || $('mapa-guardar');
     for (let z = 0; z <= i.zmax; z++) {
       const s = 2 ** (i.zmax - z), w = Math.ceil(i.w / s), h = Math.ceil(i.h / s);
       for (let x = 0; x < Math.ceil(w / 512); x++) for (let y = 0; y < Math.ceil(h / 512); y++) urls.push('planos/' + clave + '/' + z + '/' + x + '_' + y + '.webp');
@@ -1711,12 +1924,14 @@
     const c = await caches.open('planos-v1');
     let err = 0;
     btn.disabled = true;
-    for (let k = 0; k < urls.length; k += 6) {
+    const ya = guardadosPlanos()[clave];
+    for (let k = 0; k < urls.length && !(ya && boton); k += 6) {
       await Promise.all(urls.slice(k, k + 6).map((u) => c.match(u).then((r) => r || fetch(u).then((res) => { if (res.ok) return c.put(u, res); err++; })).catch(() => { err++; })));
       btn.textContent = '⬇ ' + Math.round(Math.min(urls.length, k + 6) * 100 / urls.length) + ' %';
     }
     if (err) { btn.disabled = false; btn.textContent = '⬇ Reintentar (' + err + ' sin bajar)'; return; }
     const g = guardadosPlanos(); g[clave] = Date.now(); guardar(K_PLANOS, g);
+    if (boton) return;
     btn.textContent = '✓ Sin señal';
     if (mapaClave === clave) $('mapa-info').textContent = infoPlano(clave);
   }
@@ -1869,13 +2084,18 @@
     if (!casos || Date.now() - casos.hora > 30 * 60 * 1000) cargarCasos();
     indicePlanos().then(botonMapa);
     cargarLineas();
+    pintarMisHz(); if (!esCoord() && (!misHz || Date.now() - misHz.hora > 20 * 60 * 1000)) cargarMisHz();   // v1.21
     // lotes al día una vez por día
     if (Date.now() - (sesion.actualizado || 0) > 12 * 3600 * 1000) actualizarLotes();
   }
 
-  window.addEventListener('online', () => { ultimoFallo = ''; enviar(); if (sesion && (!casos || Date.now() - casos.hora > 3 * 3600 * 1000)) cargarCasos(); });
+  window.addEventListener('online', () => { ultimoFallo = ''; enviar(); if (sesion && (!casos || Date.now() - casos.hora > 3 * 3600 * 1000)) cargarCasos(); if (sesion && !esCoord()) cargarMisHz(); });
   window.addEventListener('offline', () => { if (cola.length) { ultimoFallo = 'sin-senal'; pintarEstado(); } });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && sesion) enviar(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !sesion) return;
+    enviar();
+    if (!esCoord() && (!misHz || Date.now() - misHz.hora > 20 * 60 * 1000)) cargarMisHz();   // v1.21
+  });
   setInterval(() => { if (sesion && cola.length) enviar(); }, 60000);
 
   if (sesion && sesion.pin && sesion.lider) iniciarApp(); else mostrarIngreso();

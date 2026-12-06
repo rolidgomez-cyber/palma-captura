@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=1.20">
+<link rel="stylesheet" href="css/app.css?v=1.21">
 </head>
 <body>
 
@@ -62,6 +62,11 @@
   </button>
 
   <main>
+    <!-- v1.21: hallazgos que el coordinador le envió a esta persona -->
+    <section class="mis-hz" id="mis-hz" hidden aria-live="polite">
+      <h2 class="mis-hz-tit" id="mis-hz-tit">Hallazgos para usted</h2>
+      <div id="mis-hz-lista"></div>
+    </section>
     <!-- ---------- LABOR ---------- -->
     <form id="f-labor" class="panel" data-panel="labor" novalidate>
       <p class="aviso-consulta solo-consulta">👀 <b>Modo consulta.</b> Aquí ve los listados y el avance de su labor. Puede marcar palmas como lista de chequeo: esas marcas quedan solo en este teléfono. El líder es quien reporta.</p>
@@ -194,6 +199,12 @@
     <!-- ---------- MIS HALLAZGOS (solo coordinador; se guardan en un libro aparte) ---------- -->
     <section class="panel" data-panel="hallazgos" hidden>
       <div class="pr-titulo"><h2 class="envios-titulo">Mis hallazgos</h2><button type="button" class="btn-sec" id="hz-cargar">Actualizar</button></div>
+      <!-- v1.21: recorrido de verificación (lo arma el computador a las 3 p. m. para el día siguiente) -->
+      <section class="rc" id="rc">
+        <div class="pr-titulo"><h3 class="rc-tit" id="rc-tit">Recorrido de verificación</h3><button type="button" class="btn-sec" id="rc-guardar">⬇ Planos sin señal</button></div>
+        <p class="eq-resumen" id="rc-resumen"></p>
+        <div id="rc-lista"></div>
+      </section>
       <button type="button" class="btn-principal" id="hz-nuevo-btn">＋ Nuevo hallazgo</button>
 
       <form id="hz-form" class="hz-form" novalidate hidden>
@@ -223,6 +234,10 @@
           <input type="text" id="hz-resp" list="hz-resp-lista" autocomplete="off" placeholder="Opcional">
           <datalist id="hz-resp-lista"></datalist>
         </label>
+        <div class="hz-enviar">
+          <label class="hz-check"><input type="checkbox" id="hz-compartir"> <span>Enviar al operario (le aparece en su app con la foto)</span></label>
+          <label class="campo" id="hz-dest-campo" hidden><span>¿A quién?</span><select id="hz-dest"></select></label>
+        </div>
         <div class="hz-gps">
           <button type="button" class="btn-sec" id="hz-gps-btn">📍 Tomar ubicación</button>
           <span class="hz-gps-txt" id="hz-gps-txt">Sin ubicación</span>
@@ -247,7 +262,7 @@
       <p class="eq-resumen" id="hz-resumen"></p>
       <p class="nota" id="hz-estado"></p>
       <div id="hz-lista" class="eq-lista"></div>
-      <p class="nota">Solo usted ve esta pestaña. Los hallazgos van a su libro aparte "Mis hallazgos de supervisión" y las fotos a su Drive. No salen en RENDIMIENTO_SEMANAL ni en los informes. <a id="hz-libro" href="#" target="_blank" rel="noopener" hidden>Abrir el libro</a></p>
+      <p class="nota">Solo usted ve esta pestaña. Los hallazgos van a su libro aparte "Mis hallazgos de supervisión" y las fotos a su Drive. No salen en RENDIMIENTO_SEMANAL ni en los informes. Solo el hallazgo que marque "Enviar al operario" le llega a esa persona. <a id="hz-libro" href="#" target="_blank" rel="noopener" hidden>Abrir el libro</a></p>
     </section>
   </main>
 
@@ -283,6 +298,21 @@
 </dialog>
 
 <!-- Seguimiento de un hallazgo -->
+<dialog id="hz-corr" class="menu confirmar">
+  <form id="hz-corr-form" novalidate>
+    <h2 class="conf-titulo">Ya lo corregí</h2>
+    <p class="conf-sub" id="hz-corr-sub"></p>
+    <label class="campo"><span>Qué hizo (opcional)</span><textarea id="hz-corr-nota" rows="3" placeholder="Ej: repasé la cirugía de la palma"></textarea></label>
+    <div class="hz-fotos-fila">
+      <label class="btn-sec hz-foto-btn">📷 Foto (opcional)<input type="file" id="hz-corr-foto" accept="image/*" hidden></label>
+    </div>
+    <div class="hz-miniaturas" id="hz-corr-miniaturas"></div>
+    <p class="form-error" id="hz-corr-error" role="alert"></p>
+    <button type="submit" class="btn-principal">Enviar</button>
+    <button type="button" class="btn-texto" id="hz-corr-cancelar">Cancelar</button>
+  </form>
+</dialog>
+
 <dialog id="hz-seg" class="menu confirmar">
   <form id="hz-seg-form" novalidate>
     <h2 class="conf-titulo" id="hz-seg-tit">Seguimiento</h2>
@@ -344,6 +374,6 @@
 <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
 
 <script src="config.js?v=1.2"></script>
-<script src="js/app.js?v=1.20"></script>
+<script src="js/app.js?v=1.21"></script>
 </body>
 </html>
