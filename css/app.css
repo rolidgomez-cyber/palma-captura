@@ -478,3 +478,39 @@ body.consulta:not(.operario) .solo-envia { display: none !important; }
 .mapa-gps { flex: none; }
 .mapa-gps.activo { background: #1E6FD9; color: #fff; }
 .mapa-gps-info { margin: 0; color: #fff; font-size: 13px; font-weight: 700; line-height: 1.3; }
+
+/* ---------- v1.20: Mis hallazgos (solo coordinador) ---------- */
+.pestanas.cinco { grid-template-columns: repeat(5, 1fr); }
+.pestanas.cinco button { font-size: 14px; padding: 0 2px; }
+.hz-form { display: flex; flex-direction: column; gap: 14px; background: var(--papel); border: 2px solid var(--palma); border-radius: var(--radio-m); padding: 14px; }
+.hz-form-tit { margin: 0; color: var(--palma); }
+.hz-gps, .hz-fotos-fila { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hz-gps-txt, .hz-fotos-ayuda { font-size: 14px; color: var(--tinta-2); }
+.hz-gps-txt.ok { color: var(--ok); font-weight: 700; }
+.hz-foto-btn { display: inline-flex; align-items: center; }
+.hz-miniaturas { display: flex; gap: 8px; flex-wrap: wrap; }
+.hz-miniaturas:empty { display: none; }
+.hz-mini { position: relative; width: 84px; height: 84px; }
+.hz-mini img { width: 100%; height: 100%; object-fit: cover; border-radius: var(--radio-s); border: 2px solid var(--linea); }
+.hz-mini button { position: absolute; top: -8px; right: -8px; width: 30px; height: 30px; border-radius: 15px; border: 0; background: var(--error); color: #fff; font-weight: 700; }
+.hz-filtros button { min-height: 42px; padding: 0 14px; }
+#hz-seg { max-height: 92dvh; overflow: auto; }
+.hz-card { background: var(--papel); border: 2px solid var(--linea); border-left: 8px solid var(--error); border-radius: var(--radio-m); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.hz-card.hz-proceso { border-left-color: var(--chaleco-2); }
+.hz-card.hz-cerrado { border-left-color: var(--ok); opacity: .8; }
+.hz-card.hz-vencido { border-color: var(--error); }
+.hz-cab { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.hz-cab b { font-size: 16px; }
+.hz-tag { background: var(--fondo); border-radius: 8px; padding: 1px 8px; font-size: 13px; font-weight: 700; color: var(--tinta-2); }
+.hz-tag.pend { background: var(--pendiente-fondo); color: var(--pendiente); }
+.hz-tag.venc { background: var(--error-fondo); color: var(--error); }
+.hz-est { margin-left: auto; font-size: 14px; font-weight: 700; }
+.hz-lugar, .hz-meta, .hz-ult { margin: 0; font-size: 14px; color: var(--tinta-2); }
+.hz-desc { margin: 2px 0; white-space: pre-wrap; }
+.hz-ult { font-style: italic; }
+.hz-hist { font-size: 14px; }
+.hz-hist summary { color: var(--palma); font-weight: 700; padding: 4px 0; }
+.hz-hist ol { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.hz-acc { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; align-items: center; }
+.hz-acc .btn-sec { min-height: 44px; padding: 0 14px; }
+.hz-acc a { font-weight: 700; color: var(--palma); font-size: 14px; }

@@ -1,5 +1,6 @@
 /* Formulario de campo para líderes · Sanidad Vegetal La Sultana
  * Guarda todo en el teléfono y lo envía a la hoja cuando hay señal.
+ * v1.20 (05/12/2026): pestaña Hallazgos, solo con el PIN del coordinador: sus hallazgos de supervisión con lote, línea, palma, GPS, hasta 3 fotos livianas, responsable, fecha límite y seguimiento (Abierto / En proceso / Cerrado). Funciona sin señal: las fotos esperan en el teléfono (IndexedDB) y se mandan una por una al puente v2.30 (accion=hallazgo), que las guarda en un libro APARTE y en su Drive; nada va a RENDIMIENTO_SEMANAL.
  * v1.19 (03/12/2026): revisa línea y palma contra el plan de siembra (planos/lineas.json: líneas por lote y palmas por línea) antes de anotar; 📍 Dónde estoy en los planos con el GPS (georreferencia de los PDF de Hidratec) y, en Y01–Y03, la línea y palma más cercana.
  * v1.18 (01/12/2026): mapas y planos de Hidratec (ortofoto por lote con línea y palma, mapa general por proyecto) en un visor por capas (Leaflet, planos/); se guardan para usar sin señal.
  * v1.17 (26/11/2026): Proyectos con dos tablas (Lotes como la hoja LOTES | Casos activos de PC y Strategus por lote) con subtotal por proyecto, total y filtro por proyecto; tarjetas debajo sin 'solo app'; Strategus activo = sin control en el SIGAIND.
@@ -18,7 +19,7 @@
   'use strict';
 
   const K = { cfg: 'captura_cfg', sesion: 'captura_sesion', cola: 'captura_cola', enviados: 'captura_enviados', ultimo: 'captura_ultimo',
-             casos: 'captura_casos', marcas: 'captura_marcas', proyectos: 'captura_proyectos' };
+             casos: 'captura_casos', marcas: 'captura_marcas', proyectos: 'captura_proyectos', hz: 'captura_hallazgos' };
   const CANTIDAD = { 'Control PC': 'Cirugías', 'Control Strategus': 'Controles / galerías' };
   const MAX_ENVIADOS = 150;
   const LIMITE_CANTIDAD = 300;   // cirugías o controles por lote en un día
@@ -873,9 +874,10 @@
   }
 
   async function enviar(forzar) {
+    enviarH(forzar);   // v1.20: los hallazgos (con fotos) van aparte, uno por uno
     if (enviando || !sesion || !urlPuente() || esConsulta()) return;
-    if (forzar) cola.forEach((it) => delete it._error);
-    const lote = cola.filter((it) => !it._error).slice(0, 40);
+    if (forzar) cola.forEach((it) => { if (!esH(it)) delete it._error; });
+    const lote = cola.filter((it) => !it._error && !esH(it)).slice(0, 40);
     if (!lote.length) { pintarEstado(); return; }
     if (!navigator.onLine) { ultimoFallo = 'sin-senal'; pintarEstado(); return; }
     enviando = true; pintarEstado();
@@ -903,7 +905,7 @@
       guardar(K.cola, cola); guardar(K.enviados, enviados);
       if (salen.some((it) => it.tipo !== 'marca')) setTimeout(cargarCasos, 1500);   // avance de la semana al día (las marcas de operario no lo cambian)
       if (salen.length && forzar) avisar(salen.length === 1 ? '1 envío llegó a la hoja.' : salen.length + ' envíos llegaron a la hoja.');
-      if (cola.some((it) => !it._error)) setTimeout(() => enviar(), 500);
+      if (cola.some((it) => !it._error && !esH(it))) setTimeout(() => enviar(), 500);
     } catch (e) {
       ultimoFallo = 'sin-senal';
     } finally {
@@ -918,7 +920,7 @@
     const n = cola.length;
     const conError = cola.filter((it) => it._error).length;
     let estado = 'ok', txt = 'Todo enviado';
-    if (enviando) { estado = 'enviando'; txt = 'Enviando…'; }
+    if (enviando || enviandoH) { estado = 'enviando'; txt = 'Enviando…'; }
     else if (ultimoFallo === 'pin') { estado = 'error'; txt = 'Tu PIN cambió. Toca aquí para escribir el nuevo'; }
     else if (conError) { estado = 'error'; txt = conError === 1 ? '1 envío tiene un problema. Toca para ver' : conError + ' envíos tienen un problema. Toca para ver'; }
     else if (n && ultimoFallo === 'sin-senal') { estado = 'pendiente'; txt = 'Sin señal. Se envía solo cuando haya'; }
@@ -956,9 +958,14 @@
   $('lista-cola').addEventListener('click', (ev) => {
     const b = ev.target.closest('.item-borrar'); if (!b) return;
     const it = cola.find((x) => x.uid === b.dataset.uid); if (!it) return;
-    if (!confirm('¿Borrar "' + it._txt + '"? No se enviará a la hoja.')) return;
-    cola = cola.filter((x) => x.uid !== b.dataset.uid);
+    // v1.20: si es un hallazgo, también se borran sus seguimientos sin enviar y las fotos guardadas en el teléfono
+    const segs = it.tipo === 'hallazgo' ? cola.filter((x) => x.tipo === 'seguimiento' && x.hallazgo === it.id) : [];
+    if (!confirm('¿Borrar "' + it._txt + '"?' + (segs.length ? ' También ' + segs.length + ' seguimiento(s) suyos.' : '') + ' No se enviará.')) return;
+    const fuera = [it].concat(segs);
+    fuera.forEach((x) => (x._fotos || []).forEach(idbBorrar));
+    cola = cola.filter((x) => !fuera.includes(x));
     guardar(K.cola, cola);
+    if (esCoord()) pintarHallazgos();
     pintarEnvios(); pintarEstado();
   });
   $('btn-enviar').addEventListener('click', () => {
@@ -984,6 +991,7 @@
     document.querySelectorAll('.pestanas button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.ir === nombre)));
     if (nombre === 'envios') pintarEnvios();
     if (nombre === 'equipo') abrirEquipo();
+    if (nombre === 'hallazgos') abrirHallazgos();
     window.scrollTo(0, 0);
   }
   document.querySelector('.pestanas').addEventListener('click', (ev) => {
@@ -1011,6 +1019,8 @@
     $('menu').close();
     sesion = null;
     localStorage.removeItem(K.sesion);
+    localStorage.removeItem(K.hz);   // v1.20: la copia de mis hallazgos no queda en el teléfono si otro entra
+    hz = null;
     mostrarIngreso();
   });
 
@@ -1033,6 +1043,396 @@
     }
   }
 
+  // =====================================================================
+  // ---------- v1.20: MIS HALLAZGOS (solo coordinador) ----------
+  // Se guardan en un libro APARTE (puente v2.30 + hallazgos.gs); nada va a RENDIMIENTO_SEMANAL.
+  // Las fotos esperan en IndexedDB (no caben en localStorage) y se mandan con su hallazgo, uno por uno.
+  const HZ_TIPOS = ['PC', 'Strategus', 'Plaga', 'Calidad de la labor', 'Personal', 'Seguridad', 'Otro'];
+  const HZ_ESTADOS = ['Abierto', 'En proceso', 'Cerrado'];
+  const HZ_ICONO = { 'Abierto': '🔴', 'En proceso': '🟡', 'Cerrado': '🟢' };
+  const HZ_MAX_FOTOS = 3;
+  let hz = leer(K.hz, null);          // {hora, datos:[...], libro}
+  let enviandoH = false;
+  let hzFiltro = 'abiertos';
+  const nh = { tipo: '', fotos: [], gps: null };              // formulario nuevo
+  const sg = { id: '', estado: '', fotos: [] };               // ventana de seguimiento
+
+  function esH(it) { return !!it && (it.tipo === 'hallazgo' || it.tipo === 'seguimiento'); }
+
+  // --- fotos en el teléfono (IndexedDB) ---
+  let idbP = null;
+  function idb() {
+    if (!idbP) idbP = new Promise((ok, mal) => {
+      const r = indexedDB.open('sanidad_fotos', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('f');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => { idbP = null; mal(r.error); };
+    });
+    return idbP;
+  }
+  async function idbOp(modo, fn) {
+    const db = await idb();
+    return new Promise((ok, mal) => {
+      const tx = db.transaction('f', modo);
+      const req = fn(tx.objectStore('f'));
+      tx.oncomplete = () => ok(req ? req.result : undefined);
+      tx.onerror = () => mal(tx.error);
+      tx.onabort = () => mal(tx.error);
+    });
+  }
+  function idbGuardar(k, v) { return idbOp('readwrite', (st) => st.put(v, k)); }
+  function idbLeer(k) { return idbOp('readonly', (st) => st.get(k)).catch(() => null); }
+  function idbBorrar(k) { return idbOp('readwrite', (st) => st.delete(k)).catch(() => {}); }
+
+  // foto liviana: lado mayor 1280 px, JPEG 60 % (unos 150-250 KB)
+  async function comprimir(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = mal; i.src = url; });
+      const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.6);
+    } finally { URL.revokeObjectURL(url); }
+  }
+  async function agregarFotos(input, lista, cont) {
+    const files = [...(input.files || [])];
+    input.value = '';
+    for (const f of files) {
+      if (lista.length >= HZ_MAX_FOTOS) { avisar('Máximo ' + HZ_MAX_FOTOS + ' fotos.'); break; }
+      try { lista.push(await comprimir(f)); } catch (e) { avisar('No se pudo leer esa foto.'); }
+    }
+    pintarMinis(lista, cont);
+  }
+  function pintarMinis(lista, cont) {
+    cont.innerHTML = '';
+    lista.forEach((src, i) => {
+      const d = el('div', { class: 'hz-mini' });
+      d.appendChild(el('img', { src: src, alt: 'Foto ' + (i + 1) }));
+      d.appendChild(el('button', { type: 'button', 'data-i': String(i), 'aria-label': 'Quitar foto ' + (i + 1), text: '×' }));
+      cont.appendChild(d);
+    });
+  }
+  async function guardarFotos(uidItem, lista) {
+    const llaves = [];
+    for (let i = 0; i < lista.length; i++) { const k = uidItem + '_' + i; await idbGuardar(k, lista[i]); llaves.push(k); }
+    return llaves;
+  }
+
+  // --- utilidades ---
+  function ahoraIso(fecha) {
+    const d = new Date();
+    const hhmm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    return (fecha || hoy()) + 'T' + (fecha && fecha !== hoy() ? '12:00' : hhmm);
+  }
+  function idHallazgo() {
+    const d = new Date(), p = (n) => String(n).padStart(2, '0');
+    return 'H-' + String(d.getFullYear()).slice(2) + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) +
+      '-' + Math.random().toString(36).slice(2, 4).toUpperCase();
+  }
+  function fechaHora(iso) {
+    if (!iso) return '';
+    const [f, h] = String(iso).split('T');
+    return fechaCorta(f) + (h ? ' ' + h.slice(0, 5) : '');
+  }
+  function diasVencido(o) { return o.limite && o.estado !== 'Cerrado' ? diasAtras(o.limite) : null; }   // >0 vencido, 0 hoy
+  function lugar(o) {
+    const l = o.lote ? lotePorId(o.lote) : null;
+    const t = l ? proyectoCorto(l.proyecto) + ' · lote ' + loteCorto(l.lote) : (o.lote ? String(o.lote) : (o.proyecto ? proyectoCorto(o.proyecto) : 'Sin lote'));
+    return t + (o.linea ? ' · L' + o.linea : '') + (o.palma ? ' P' + o.palma : '');
+  }
+
+  // une lo del libro con lo que está en el teléfono sin enviar
+  function aplicar(datos, it, pend) {
+    if (it.tipo === 'hallazgo') {
+      if (datos.some((o) => o.id === it.id)) return;
+      datos.unshift({ id: it.id, fecha: it.fecha, proyecto: it.proyecto || '', lote: it.lote || '', linea: it.linea || '', palma: it.palma || '',
+        tipo: it.tipoHallazgo, descripcion: it.descripcion, responsable: it.responsable || '', limite: it.limite || '', estado: 'Abierto',
+        ultFecha: '', ultNota: '', fotos: [], nLocal: (it._fotos || []).length,
+        gps: it.gps ? it.gps.lat.toFixed(6) + ',' + it.gps.lon.toFixed(6) : '', seg: [], pend: pend });
+    } else {
+      const o = datos.find((x) => x.id === it.hallazgo); if (!o) return;
+      if (o.seg.some((s) => s.uid === it.uid)) return;
+      o.seg.push({ uid: it.uid, fecha: it.fecha, estado: it.estado, nota: it.nota, limite: it.limite || '', fotos: [], nLocal: (it._fotos || []).length, pend: pend });
+      if (!o.ultFecha || it.fecha >= o.ultFecha) { if (it.estado) o.estado = it.estado; o.ultFecha = it.fecha; o.ultNota = it.nota; }
+      if (it.limite) o.limite = it.limite;
+      if (pend) o.pendSeg = true;
+    }
+  }
+  function vista() {
+    const datos = (hz && hz.datos ? hz.datos : []).map((o) => Object.assign({}, o, { seg: (o.seg || []).slice() }));
+    cola.filter(esH).forEach((it) => aplicar(datos, it, true));
+    return datos;
+  }
+
+  // --- leer del libro ---
+  async function cargarHallazgos() {
+    if (!esCoord()) return;
+    if (!navigator.onLine) { $('hz-estado').textContent = 'Sin señal: se muestra lo guardado en el teléfono.'; pintarHallazgos(); return; }
+    $('hz-estado').textContent = 'Actualizando…';
+    try {
+      const r = await pedir(urlPuente() + '?action=hallazgos&pin=' + encodeURIComponent(sesion.pin), null, 40000);
+      if (!r.ok) { $('hz-estado').textContent = r.error || 'No se pudo leer el libro de hallazgos.'; return; }
+      hz = { hora: Date.now(), datos: r.hallazgos || [], libro: r.libro || '' };
+      guardar(K.hz, hz);
+      $('hz-estado').textContent = '';
+    } catch (e) {
+      $('hz-estado').textContent = 'El libro no respondió. Se muestra lo guardado en el teléfono.';
+    }
+    pintarHallazgos();
+  }
+  function abrirHallazgos() {
+    pintarHallazgos();
+    if (!hz || Date.now() - hz.hora > 5 * 60 * 1000) cargarHallazgos();
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // que Chrome no borre las fotos pendientes
+  }
+  $('hz-cargar').addEventListener('click', () => cargarHallazgos());
+
+  // --- lista ---
+  function pintarHallazgos() {
+    if (!esCoord()) return;
+    const todos = vista();
+    const abiertos = todos.filter((o) => o.estado !== 'Cerrado');
+    const venc = abiertos.filter((o) => diasVencido(o) > 0);
+    $('hz-resumen').textContent = '🔴 ' + abiertos.filter((o) => o.estado === 'Abierto').length + ' abiertos · 🟡 ' +
+      abiertos.filter((o) => o.estado === 'En proceso').length + ' en proceso · ⏰ ' + venc.length + ' vencidos';
+    const q = $('hz-buscar').value.trim().toLowerCase();
+    let lista = hzFiltro === 'abiertos' ? abiertos : hzFiltro === 'vencidos' ? venc : hzFiltro === 'cerrados' ? todos.filter((o) => o.estado === 'Cerrado') : todos;
+    if (q) lista = lista.filter((o) => (o.id + ' ' + lugar(o) + ' ' + o.tipo + ' ' + o.descripcion + ' ' + o.responsable + ' ' + o.ultNota).toLowerCase().includes(q));
+    lista = lista.slice().sort((a, b) => {
+      if (hzFiltro === 'cerrados') return String(b.ultFecha || b.fecha).localeCompare(String(a.ultFecha || a.fecha));
+      const va = diasVencido(a), vb = diasVencido(b);
+      if ((va > 0) !== (vb > 0)) return va > 0 ? -1 : 1;
+      if (va > 0 && vb > 0 && va !== vb) return vb - va;
+      return String(b.fecha).localeCompare(String(a.fecha));
+    });
+    const c = $('hz-lista');
+    c.innerHTML = '';
+    if (!lista.length) c.appendChild(el('p', { class: 'nota', text: todos.length ? 'No hay hallazgos con ese filtro.' : 'Todavía no hay hallazgos. Toque "＋ Nuevo hallazgo".' }));
+    lista.forEach((o) => c.appendChild(tarjeta(o)));
+    const dl = $('hz-resp-lista');
+    dl.innerHTML = '';
+    [...new Set(todos.map((o) => o.responsable).filter(Boolean))].sort().forEach((r) => dl.appendChild(el('option', { value: r })));
+    const a = $('hz-libro');
+    a.hidden = !(hz && hz.libro); if (hz && hz.libro) a.href = hz.libro;
+  }
+  function tarjeta(o) {
+    const dv = diasVencido(o);
+    const cls = 'hz-card' + (o.estado === 'En proceso' ? ' hz-proceso' : o.estado === 'Cerrado' ? ' hz-cerrado' : '') + (dv > 0 ? ' hz-vencido' : '');
+    const card = el('article', { class: cls });
+    const dias = diasAtras(String(o.fecha).slice(0, 10));
+    let h = '<div class="hz-cab"><b>' + esc(o.tipo || 'Otro') + '</b><span class="hz-tag">' + esc(o.id) + '</span>' +
+      (o.pend || o.pendSeg ? '<span class="hz-tag pend">⏳ por enviar</span>' : '') +
+      '<span class="hz-est">' + (HZ_ICONO[o.estado] || '') + ' ' + esc(o.estado) + '</span></div>' +
+      '<p class="hz-lugar">' + esc(lugar(o)) + ' · ' + esc(fechaHora(o.fecha)) + (o.estado !== 'Cerrado' && dias > 0 ? ' · hace ' + dias + ' d' : '') + '</p>' +
+      '<p class="hz-desc">' + esc(o.descripcion) + '</p>';
+    const meta = [];
+    if (o.responsable) meta.push('👤 ' + esc(o.responsable));
+    if (o.limite) meta.push('📅 para ' + esc(fechaCorta(o.limite)) + (dv > 0 ? ' <span class="hz-tag venc">vencido hace ' + dv + ' d</span>' : dv === 0 ? ' <span class="hz-tag venc">vence hoy</span>' : ''));
+    if (o.estado === 'Cerrado' && o.cerrado) meta.push('cerrado el ' + esc(fechaCorta(o.cerrado)));
+    if (meta.length) h += '<p class="hz-meta">' + meta.join(' · ') + '</p>';
+    if (o.ultNota) h += '<p class="hz-ult">Último seguimiento ' + esc(fechaHora(o.ultFecha)) + ': ' + esc(o.ultNota) + '</p>';
+    if (o.seg.length) {
+      h += '<details class="hz-hist"><summary>Historial (' + o.seg.length + ')</summary><ol>' + o.seg.map((s) =>
+        '<li><b>' + esc(fechaHora(s.fecha)) + '</b>' + (s.estado ? ' · ' + (HZ_ICONO[s.estado] || '') + ' ' + esc(s.estado) : '') +
+        (s.limite ? ' · nueva fecha ' + esc(fechaCorta(s.limite)) : '') + (s.pend ? ' · ⏳' : '') + '<br>' + esc(s.nota || '') +
+        fotosHtml(s) + '</li>').join('') + '</ol></details>';
+    }
+    h += '<div class="hz-acc">' + (o.pend ? '' : '<button type="button" class="btn-sec" data-seg="' + esc(o.id) + '">Seguimiento</button>') + fotosHtml(o);
+    const g = /^(-?\d+\.\d+),(-?\d+\.\d+)/.exec(o.gps || '');
+    if (g) h += '<a href="https://www.google.com/maps?q=' + g[1] + ',' + g[2] + '" target="_blank" rel="noopener">📍 Ver en el mapa</a>';
+    h += '</div>';
+    card.innerHTML = h;
+    return card;
+  }
+  function fotosHtml(o) {
+    const f = (o.fotos || []).map((u, i) => '<a href="' + esc(u) + '" target="_blank" rel="noopener">📷 ' + (i + 1) + '</a>').join(' ');
+    return f ? ' ' + f : (o.nLocal ? ' <span class="hz-tag">📷 ' + o.nLocal + ' en el teléfono</span>' : '');
+  }
+  $('hz-filtros').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    hzFiltro = b.dataset.f;
+    [...$('hz-filtros').children].forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    pintarHallazgos();
+  });
+  $('hz-buscar').addEventListener('input', pintarHallazgos);
+  $('hz-lista').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-seg]'); if (b) abrirSeguimiento(b.dataset.seg);
+  });
+
+  // --- nuevo hallazgo ---
+  function abrirFormHz() {
+    $('hz-form').hidden = false; $('hz-nuevo-btn').hidden = true;
+    $('hz-fecha').value = hoy(); $('hz-fecha').max = hoy();
+    $('hz-limite').min = hoy();
+    const ct = $('hz-tipos'); ct.innerHTML = '';
+    HZ_TIPOS.forEach((t) => ct.appendChild(el('button', { type: 'button', 'data-t': t, 'aria-pressed': String(nh.tipo === t), text: t })));
+    const sp = $('hz-proyecto');
+    if (sp.options.length <= 1) proyectos().forEach((p) => sp.appendChild(el('option', { value: p, text: proyectoCorto(p) })));
+    lotesHz();
+    $('hz-error').textContent = '';
+    // si ya tiene permiso de ubicación, la toma sola
+    if (!nh.gps && navigator.permissions) navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted') tomarGps(); }).catch(() => {});
+    $('hz-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function cerrarFormHz() {
+    $('hz-form').hidden = true; $('hz-nuevo-btn').hidden = false;
+    nh.tipo = ''; nh.fotos = []; nh.gps = null;
+    ['hz-desc', 'hz-resp', 'hz-linea', 'hz-palma', 'hz-limite'].forEach((id) => { $(id).value = ''; });
+    $('hz-proyecto').value = ''; lotesHz();
+    pintarMinis(nh.fotos, $('hz-miniaturas'));
+    $('hz-gps-txt').textContent = 'Sin ubicación'; $('hz-gps-txt').classList.remove('ok');
+  }
+  function lotesHz() {
+    const p = $('hz-proyecto').value, sl = $('hz-lote');
+    sl.innerHTML = '<option value="">Ninguno</option>';
+    sl.disabled = !p;
+    if (p) lotesDe(p).forEach((l) => sl.appendChild(el('option', { value: l.id, text: 'Lote ' + loteCorto(l.lote) })));
+  }
+  function tomarGps() {
+    if (!('geolocation' in navigator)) { $('hz-gps-txt').textContent = 'Este teléfono no tiene GPS para la app.'; return; }
+    $('hz-gps-txt').textContent = 'Buscando… (al aire libre tarda menos)'; $('hz-gps-txt').classList.remove('ok');
+    navigator.geolocation.getCurrentPosition((p) => {
+      nh.gps = { lat: p.coords.latitude, lon: p.coords.longitude, prec: p.coords.accuracy };
+      $('hz-gps-txt').textContent = '📍 Ubicación tomada (±' + Math.round(p.coords.accuracy) + ' m)'; $('hz-gps-txt').classList.add('ok');
+    }, (e) => {
+      $('hz-gps-txt').textContent = e.code === 1 ? 'Sin permiso de ubicación. Actívelo en Chrome y toque otra vez.' : 'No se pudo leer el GPS. Toque otra vez.';
+    }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 30000 });
+  }
+  $('hz-nuevo-btn').addEventListener('click', abrirFormHz);
+  $('hz-cancelar').addEventListener('click', () => {
+    if (($('hz-desc').value.trim() || nh.fotos.length) && !confirm('¿Descartar este hallazgo?')) return;
+    cerrarFormHz();
+  });
+  $('hz-proyecto').addEventListener('change', lotesHz);
+  $('hz-gps-btn').addEventListener('click', tomarGps);
+  $('hz-tipos').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    nh.tipo = b.dataset.t;
+    [...$('hz-tipos').children].forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.t === nh.tipo)));
+  });
+  $('hz-foto').addEventListener('change', (ev) => agregarFotos(ev.target, nh.fotos, $('hz-miniaturas')));
+  $('hz-miniaturas').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-i]'); if (!b) return;
+    nh.fotos.splice(Number(b.dataset.i), 1); pintarMinis(nh.fotos, $('hz-miniaturas'));
+  });
+  $('hz-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const err = $('hz-error'); err.textContent = '';
+    const fecha = $('hz-fecha').value, desc = $('hz-desc').value.trim(), limite = $('hz-limite').value;
+    if (!fecha) return (err.textContent = 'Falta la fecha.');
+    if (fecha > hoy()) return (err.textContent = 'La fecha no puede ser después de hoy.');
+    if (!nh.tipo) return (err.textContent = 'Elija el tipo.');
+    if (!desc) { $('hz-desc').focus(); return (err.textContent = 'Escriba qué encontró.'); }
+    if (limite && limite < fecha) return (err.textContent = 'La fecha límite no puede ser antes del hallazgo.');
+    const loteId = $('hz-lote').value, l = loteId ? lotePorId(loteId) : null;
+    const it = { uid: uid(), tipo: 'hallazgo', id: idHallazgo(), fecha: ahoraIso(fecha), proyecto: $('hz-proyecto').value, lote: loteId,
+      linea: $('hz-linea').value.trim(), palma: $('hz-palma').value.trim(), tipoHallazgo: nh.tipo, descripcion: desc,
+      responsable: $('hz-resp').value.trim(), limite: limite, gps: nh.gps };
+    const ok = await confirmar('Hallazgo, ' + fechaCorta(fecha), ['<b>' + esc(nh.tipo) + '</b> · ' + esc(lugar(it)) + '<br>' + esc(desc) +
+      (it.responsable ? '<br>👤 ' + esc(it.responsable) : '') + (limite ? '<br>📅 para ' + esc(fechaCorta(limite)) : '') +
+      '<br>' + (nh.gps ? '📍 con ubicación' : 'sin ubicación') + ' · 📷 ' + nh.fotos.length], []);
+    if (!ok) return;
+    try { it._fotos = await guardarFotos(it.uid, nh.fotos); } catch (e) { return (err.textContent = 'El teléfono no pudo guardar las fotos. Quite alguna e intente otra vez.'); }
+    it._txt = 'Hallazgo: ' + nh.tipo + ' · ' + lugar(it);
+    it._sub = fechaCorta(fecha) + ', ' + desc.slice(0, 60) + (it._fotos.length ? ' · 📷 ' + it._fotos.length : '');
+    it._creado = Date.now();
+    cola.push(it);
+    if (!guardar(K.cola, cola)) { cola.pop(); it._fotos.forEach(idbBorrar); return; }
+    cerrarFormHz();
+    pintarHallazgos(); pintarEstado();
+    avisar('Hallazgo guardado.');
+    enviar();
+  });
+
+  // --- seguimiento ---
+  function abrirSeguimiento(id) {
+    const o = vista().find((x) => x.id === id); if (!o) return;
+    sg.id = id; sg.estado = o.estado === 'Abierto' ? 'En proceso' : o.estado; sg.fotos = [];
+    $('hz-seg-tit').textContent = 'Seguimiento · ' + (o.tipo || '');
+    $('hz-seg-sub').textContent = lugar(o) + ' — ' + String(o.descripcion).slice(0, 120);
+    const ce = $('hz-seg-estados'); ce.innerHTML = '';
+    HZ_ESTADOS.forEach((e) => ce.appendChild(el('button', { type: 'button', 'data-e': e, 'aria-pressed': String(sg.estado === e), text: HZ_ICONO[e] + ' ' + e })));
+    $('hz-seg-nota').value = ''; $('hz-seg-limite').value = ''; $('hz-seg-limite').min = hoy();
+    $('hz-seg-error').textContent = '';
+    pintarMinis(sg.fotos, $('hz-seg-miniaturas'));
+    $('hz-seg').showModal();
+  }
+  $('hz-seg-estados').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    sg.estado = b.dataset.e;
+    [...$('hz-seg-estados').children].forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.e === sg.estado)));
+  });
+  $('hz-seg-foto').addEventListener('change', (ev) => agregarFotos(ev.target, sg.fotos, $('hz-seg-miniaturas')));
+  $('hz-seg-miniaturas').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-i]'); if (!b) return;
+    sg.fotos.splice(Number(b.dataset.i), 1); pintarMinis(sg.fotos, $('hz-seg-miniaturas'));
+  });
+  $('hz-seg-cancelar').addEventListener('click', () => $('hz-seg').close());
+  $('hz-seg-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const err = $('hz-seg-error'); err.textContent = '';
+    const nota = $('hz-seg-nota').value.trim();
+    if (!sg.estado) return (err.textContent = 'Elija el estado.');
+    if (!nota) { $('hz-seg-nota').focus(); return (err.textContent = 'Escriba qué encontró hoy.'); }
+    const it = { uid: uid(), tipo: 'seguimiento', hallazgo: sg.id, fecha: ahoraIso(), estado: sg.estado, nota: nota, limite: $('hz-seg-limite').value };
+    try { it._fotos = await guardarFotos(it.uid, sg.fotos); } catch (e) { return (err.textContent = 'El teléfono no pudo guardar las fotos.'); }
+    it._txt = 'Seguimiento ' + sg.id + ': ' + sg.estado;
+    it._sub = fechaCorta(hoy()) + ', ' + nota.slice(0, 60) + (it._fotos.length ? ' · 📷 ' + it._fotos.length : '');
+    it._creado = Date.now();
+    cola.push(it);
+    if (!guardar(K.cola, cola)) { cola.pop(); it._fotos.forEach(idbBorrar); return; }
+    $('hz-seg').close();
+    pintarHallazgos(); pintarEstado();
+    avisar(sg.estado === 'Cerrado' ? 'Hallazgo cerrado.' : 'Seguimiento guardado.');
+    enviar();
+  });
+
+  // --- envío: uno por uno, con sus fotos ---
+  async function enviarH(forzar) {
+    if (enviandoH || !sesion || !urlPuente() || !esCoord() || !navigator.onLine) return;
+    if (forzar) cola.forEach((it) => { if (esH(it)) delete it._error; });
+    const pend = cola.filter((it) => esH(it) && !it._error);
+    if (!pend.length) return;
+    enviandoH = true; pintarEstado();
+    let llegaron = 0;
+    try {
+      for (const it of pend) {
+        if (!cola.includes(it)) continue;   // lo borraron mientras tanto
+        const fotos = [];
+        for (const k of (it._fotos || [])) { const f = await idbLeer(k); if (f) fotos.push(f); }
+        let r;
+        try {
+          r = await pedir(urlPuente(), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ pin: sesion.pin, accion: 'hallazgo', item: Object.assign(limpio(it), { fotos: fotos }) }) }, 120000);
+        } catch (e) { ultimoFallo = 'sin-senal'; break; }
+        if (!r.ok) {
+          if (/pin/i.test(r.error || '')) { ultimoFallo = 'pin'; break; }
+          if (r.reintentar) continue;        // seguimiento cuyo hallazgo aún no llegó: va en la próxima vuelta
+          it._error = r.error || 'El libro no aceptó este envío';
+          guardar(K.cola, cola);
+          continue;
+        }
+        cola = cola.filter((x) => x !== it);
+        if (hz && hz.datos) { aplicar(hz.datos, it, false); guardar(K.hz, hz); }   // se ve enseguida aunque no haya recargado
+        enviados = [{ uid: it.uid, tipo: it.tipo, fecha: it.fecha, _txt: it._txt, _sub: it._sub, _enviado: Date.now() }].concat(enviados).slice(0, MAX_ENVIADOS);
+        guardar(K.cola, cola); guardar(K.enviados, enviados);
+        for (const k of (it._fotos || [])) await idbBorrar(k);
+        llegaron++;
+      }
+    } finally {
+      enviandoH = false;
+      pintarEstado(); pintarEnvios();
+      if (llegaron) {
+        if (forzar) avisar(llegaron === 1 ? '1 hallazgo llegó al libro.' : llegaron + ' hallazgos llegaron al libro.');
+        if (!$('hz-lista').closest('.panel').hidden) cargarHallazgos(); else pintarHallazgos();
+        // si quedó un seguimiento esperando a su hallazgo, otra vuelta
+        if (cola.some((it) => it.tipo === 'seguimiento' && !it._error)) setTimeout(() => enviarH(), 1500);
+      }
+    }
+  }
+
   // ---------- Arranque ----------
   function pintarCabecera() {
     $('lider-nombre').textContent = sesion.lider.nombre;
@@ -1041,7 +1441,9 @@
     document.body.classList.toggle('operario', esOperario());
     const co = esCoord();
     $('tab-equipo').hidden = !co;
-    document.querySelector('.pestanas').classList.toggle('cuatro', co);
+    $('tab-hallazgos').hidden = !co;   // v1.20: solo el coordinador
+    document.querySelector('.pestanas').classList.toggle('cuatro', false);
+    document.querySelector('.pestanas').classList.toggle('cinco', co);
   }
 
   // ---------- Vista del coordinador (pestaña Equipo) ----------

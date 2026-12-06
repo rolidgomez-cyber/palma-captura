@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=1.19">
+<link rel="stylesheet" href="css/app.css?v=1.20">
 </head>
 <body>
 
@@ -190,6 +190,65 @@
       <div id="eq-palma" class="eq-palma" hidden></div>
       <p class="nota">Para ver el listado completo de un lote, vaya a la pestaña Labor, elija la labor y el lote, y toque Ver listado. Es lo mismo que ve el líder.</p>
     </section>
+
+    <!-- ---------- MIS HALLAZGOS (solo coordinador; se guardan en un libro aparte) ---------- -->
+    <section class="panel" data-panel="hallazgos" hidden>
+      <div class="pr-titulo"><h2 class="envios-titulo">Mis hallazgos</h2><button type="button" class="btn-sec" id="hz-cargar">Actualizar</button></div>
+      <button type="button" class="btn-principal" id="hz-nuevo-btn">＋ Nuevo hallazgo</button>
+
+      <form id="hz-form" class="hz-form" novalidate hidden>
+        <h3 class="hz-form-tit">Nuevo hallazgo</h3>
+        <div class="fila-2">
+          <label class="campo"><span>Fecha</span><input type="date" id="hz-fecha" required></label>
+          <label class="campo"><span>Para cuándo</span><input type="date" id="hz-limite"></label>
+        </div>
+        <fieldset class="campo">
+          <legend>Tipo</legend>
+          <div class="chips chips-tipo" id="hz-tipos"></div>
+        </fieldset>
+        <div class="fila-2">
+          <label class="campo"><span>Proyecto</span><select id="hz-proyecto"><option value="">Ninguno</option></select></label>
+          <label class="campo"><span>Lote</span><select id="hz-lote" disabled><option value="">Ninguno</option></select></label>
+        </div>
+        <div class="fila-2">
+          <label class="campo"><span>Línea</span><input type="number" id="hz-linea" inputmode="numeric" min="1" placeholder="Opcional"></label>
+          <label class="campo"><span>Palma</span><input type="number" id="hz-palma" inputmode="numeric" min="1" placeholder="Opcional"></label>
+        </div>
+        <label class="campo">
+          <span>Qué encontré</span>
+          <textarea id="hz-desc" rows="3" placeholder="Ej: palmas con PC sin cirugía en la línea 12; la cuadrilla no repasó"></textarea>
+        </label>
+        <label class="campo">
+          <span>A quién le toca corregirlo</span>
+          <input type="text" id="hz-resp" list="hz-resp-lista" autocomplete="off" placeholder="Opcional">
+          <datalist id="hz-resp-lista"></datalist>
+        </label>
+        <div class="hz-gps">
+          <button type="button" class="btn-sec" id="hz-gps-btn">📍 Tomar ubicación</button>
+          <span class="hz-gps-txt" id="hz-gps-txt">Sin ubicación</span>
+        </div>
+        <div class="hz-fotos-fila">
+          <label class="btn-sec hz-foto-btn">📷 Agregar foto<input type="file" id="hz-foto" accept="image/*" multiple hidden></label>
+          <span class="hz-fotos-ayuda">Hasta 3. Se guardan livianas.</span>
+        </div>
+        <div class="hz-miniaturas" id="hz-miniaturas"></div>
+        <p class="form-error" id="hz-error" role="alert"></p>
+        <button type="submit" class="btn-principal">Guardar hallazgo</button>
+        <button type="button" class="btn-texto" id="hz-cancelar">Cancelar</button>
+      </form>
+
+      <div class="chips hz-filtros" id="hz-filtros">
+        <button type="button" data-f="abiertos" aria-pressed="true">Abiertos</button>
+        <button type="button" data-f="vencidos" aria-pressed="false">Vencidos</button>
+        <button type="button" data-f="cerrados" aria-pressed="false">Cerrados</button>
+        <button type="button" data-f="todos" aria-pressed="false">Todos</button>
+      </div>
+      <label class="campo"><span>Buscar</span><input type="search" id="hz-buscar" placeholder="Lote, palabra o responsable"></label>
+      <p class="eq-resumen" id="hz-resumen"></p>
+      <p class="nota" id="hz-estado"></p>
+      <div id="hz-lista" class="eq-lista"></div>
+      <p class="nota">Solo usted ve esta pestaña. Los hallazgos van a su libro aparte "Mis hallazgos de supervisión" y las fotos a su Drive. No salen en RENDIMIENTO_SEMANAL ni en los informes. <a id="hz-libro" href="#" target="_blank" rel="noopener" hidden>Abrir el libro</a></p>
+    </section>
   </main>
 
   <nav class="pestanas solo-lider" role="tablist">
@@ -197,6 +256,7 @@
     <button type="button" role="tab" data-ir="novedad" aria-selected="false">Novedad</button>
     <button type="button" role="tab" data-ir="envios" aria-selected="false">Envíos <span class="pestana-num" id="pestana-num" hidden>0</span></button>
     <button type="button" role="tab" data-ir="equipo" aria-selected="false" id="tab-equipo" hidden>Equipo</button>
+    <button type="button" role="tab" data-ir="hallazgos" aria-selected="false" id="tab-hallazgos" hidden>Hallazgos</button>
   </nav>
 </section>
 
@@ -219,6 +279,28 @@
     <div class="conf-avisos" id="conf-avisos" hidden></div>
     <button value="ok" class="btn-principal">Confirmar y guardar</button>
     <button value="no" class="btn-texto">Corregir</button>
+  </form>
+</dialog>
+
+<!-- Seguimiento de un hallazgo -->
+<dialog id="hz-seg" class="menu confirmar">
+  <form id="hz-seg-form" novalidate>
+    <h2 class="conf-titulo" id="hz-seg-tit">Seguimiento</h2>
+    <p class="conf-sub" id="hz-seg-sub"></p>
+    <fieldset class="campo">
+      <legend>Estado</legend>
+      <div class="chips" id="hz-seg-estados"></div>
+    </fieldset>
+    <label class="campo"><span>Qué encontré hoy</span><textarea id="hz-seg-nota" rows="3" placeholder="Ej: ya hicieron la cirugía de 6 palmas, faltan 2"></textarea></label>
+    <label class="campo"><span>Nueva fecha límite</span><input type="date" id="hz-seg-limite"></label>
+    <div class="hz-fotos-fila">
+      <label class="btn-sec hz-foto-btn">📷 Agregar foto<input type="file" id="hz-seg-foto" accept="image/*" multiple hidden></label>
+      <span class="hz-fotos-ayuda">Hasta 3.</span>
+    </div>
+    <div class="hz-miniaturas" id="hz-seg-miniaturas"></div>
+    <p class="form-error" id="hz-seg-error" role="alert"></p>
+    <button type="submit" class="btn-principal">Guardar seguimiento</button>
+    <button type="button" class="btn-texto" id="hz-seg-cancelar">Cancelar</button>
   </form>
 </dialog>
 
@@ -262,6 +344,6 @@
 <div class="aviso" id="aviso" role="status" aria-live="polite"></div>
 
 <script src="config.js?v=1.2"></script>
-<script src="js/app.js?v=1.19"></script>
+<script src="js/app.js?v=1.20"></script>
 </body>
 </html>
