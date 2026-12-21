@@ -1,5 +1,6 @@
 /* Formulario de campo para líderes · Sanidad Vegetal La Sultana
  * Guarda todo en el teléfono y lo envía a la hoja cuando hay señal.
+ * v1.22 (21/12/2026): las palmas que un líder ya reportó (eqRep de coordinador.gs v1.8, ronda de 15 días) salen como reportadas para todos y no cuentan como faltantes; antes, en Censo, al reportarlas volvían a salir sin revisar. No se pueden volver a pasar a otro reporte.
  * v1.21 (06/12/2026): Recorrido de verificación en Hallazgos (lo arma el computador a las 3 p. m. para el día siguiente: bloques de 4 líneas donde trabajó cada operario; ✓ conforme / ✗ hallazgo / ? no la encontré, sin señal) y 'Enviar al operario': solo ese hallazgo le llega a la persona en su app con la foto, y ella responde 'Ya lo corregí' (hallazgos.gs v1.1).
  * v1.20 (05/12/2026): pestaña Hallazgos, solo con el PIN del coordinador: sus hallazgos de supervisión con lote, línea, palma, GPS, hasta 3 fotos livianas, responsable, fecha límite y seguimiento (Abierto / En proceso / Cerrado). Funciona sin señal: las fotos esperan en el teléfono (IndexedDB) y se mandan una por una al puente v2.30 (accion=hallazgo), que las guarda en un libro APARTE y en su Drive; nada va a RENDIMIENTO_SEMANAL.
  * v1.19 (03/12/2026): revisa línea y palma contra el plan de siembra (planos/lineas.json: líneas por lote y palmas por línea) antes de anotar; 📍 Dónde estoy en los planos con el GPS (georreferencia de los PDF de Hidratec) y, en Y01–Y03, la línea y palma más cercana.
@@ -416,6 +417,8 @@
   function marcaTxt(labor) { return MARCA_LAB[labor] || 'marcadas'; }
   // Marcas de los operarios que llegaron al libro (MARCAS EQUIPO): [línea, palma, persona, 'dd/mm', nueva]
   function eqDe(labor, id) { const e = casos && casos.datos && casos.datos.eq; return (e && e[labor] && e[labor][id]) || []; }
+  // v1.22: ya reportadas por un líder (PALMAS APP en la ronda): [línea, palma, líder, 'dd/mm']
+  function repDe(labor, id) { const e = casos && casos.datos && casos.datos.eqRep; return (e && e[labor] && e[labor][id]) || []; }
   function yo() { return sesion && sesion.lider ? sesion.lider.nombre : ''; }
   // v1.15: palmas que FALTAN en el lote (misma cuenta que "Faltan X de Y" del listado): sin control/cirugía en la ronda (gris),
   // sin marcar por mí y sin marcar por el equipo. Es el número rojo del lote.
@@ -426,6 +429,7 @@
     const mm = marcasDe(labor, id);
     const eq = {};
     eqDe(labor, id).forEach((x) => { eq[x[0] + '-' + x[1]] = 1; });
+    repDe(labor, id).forEach((x) => { eq[x[0] + '-' + x[1]] = 1; });
     return filasDe(d, t).filter((x) => {
       const k = x[0] + '-' + x[1];
       return !mm.m[k] && !eq[k] && !((esPC && x[2] === 0) || (esST && x[3] === 0));
@@ -558,9 +562,13 @@
       const r = await pedir(urlPuente() + '?action=marcas&pin=' + encodeURIComponent(sesion.pin) + '&lote=' + encodeURIComponent(id), null, 20000);
       if (!r || !r.ok || !r.eq) return;
       const E = casos.datos.eq = casos.datos.eq || {};
+      const ER = casos.datos.eqRep = casos.datos.eqRep || {};
       Object.keys(MARCA_LAB).forEach((lab) => {
         if (r.eq[lab] && r.eq[lab].length) (E[lab] = E[lab] || {})[id] = r.eq[lab];
         else if (E[lab]) delete E[lab][id];
+        if (!r.eqRep) return;                      // puente sin v1.8: se queda lo de ?action=casos
+        if (r.eqRep[lab] && r.eqRep[lab].length) (ER[lab] = ER[lab] || {})[id] = r.eqRep[lab];
+        else if (ER[lab]) delete ER[lab][id];
       });
       guardar(K.casos, casos);
       if (abierto && abierto.id === id) pintarCasos();
@@ -607,21 +615,28 @@
       (eq[k] = eq[k] || []).push(x[2] + ' ' + x[3]);
       if (!ya[k]) { ya[k] = 1; extras.push([x[0], x[1], -1]); }
     });
+    const rp = {};                                  // v1.22: ya reportadas por un líder
+    repDe(labor, id).forEach((x) => {
+      const k = x[0] + '-' + x[1];
+      rp[k] = x[2] + ' ' + x[3];
+      if (!ya[k]) { ya[k] = 1; extras.push([x[0], x[1], -1]); }
+    });
     const eqOtros = eqNoMias(labor, id);
     const todas = lista.concat(extras);
     const porLinea = {};
     todas.forEach((x) => { (porLinea[x[0]] = porLinea[x[0]] || []).push(x); });
     const hechas = todas.filter((x) => mm.m[x[0] + '-' + x[1]]).length;
-    const deEquipo = todas.filter((x) => { const k = x[0] + '-' + x[1]; return !mm.m[k] && eq[k]; }).length;
+    const deEquipo = todas.filter((x) => { const k = x[0] + '-' + x[1]; return !mm.m[k] && eq[k] && !rp[k]; }).length;
+    const reportadas = todas.filter((x) => { const k = x[0] + '-' + x[1]; return !mm.m[k] && rp[k]; }).length;
     const yaRonda = (x) => (esPC && x[2] === 0) || (esST && x[3] === 0);      // ya con cirugía / control en esta ronda
-    const faltan = todas.filter((x) => { const k = x[0] + '-' + x[1]; return !mm.m[k] && !eq[k] && !yaRonda(x); }).length;
+    const faltan = todas.filter((x) => { const k = x[0] + '-' + x[1]; return !mm.m[k] && !eq[k] && !rp[k] && !yaRonda(x); }).length;
 
     $('casos-titulo').textContent = proyectoCorto(l.proyecto) + ' · Lote ' + loteCorto(l.lote) + ' — ' + labor;
     $('casos-sub').textContent = esPC ? (casos && casos.datos.pcFuente === 'PC LIDERES' ? 'Palmas con PC reportadas (listado oficial SIGAIND)' : 'Palmas con PC en el sistema (censo y control) · último censo ' + (d.censo || '—'))
                                : esST ? (labor === 'Monitoreo Plagas' ? 'Censo de plagas · palmas con Strategus del lote para verificar' : 'Censo de plagas · todas las palmas con Strategus del lote')
                                       : 'Palmas con PC en el sistema · último censo ' + (d.censo || '—');
     $('casos-cuenta').textContent = 'Faltan ' + faltan + ' de ' + todas.length + ' palmas · ' + (esOperario() ? 'usted marcó ' + hechas : hechas + ' ' + (esConsulta() ? 'marcadas en mi lista' : 'marcadas para su reporte')) +
-      (deEquipo ? ' · 👥 ' + deEquipo + ' del equipo' : '');
+      (deEquipo ? ' · 👥 ' + deEquipo + ' del equipo' : '') + (reportadas ? ' · ✓ ' + reportadas + ' ya reportadas' : '');
     const bEq = $('casos-equipo');
     bEq.hidden = soloMarca() || !eqOtros.length;
     bEq.textContent = 'Incluir en mi reporte las ' + eqOtros.length + ' marcadas por el equipo';
@@ -637,7 +652,7 @@
     const oculta = (x) => {
       const k = x[0] + '-' + x[1];
       if (verTodas || recien[k]) return false;
-      if (mm.m[k] || yaRonda(x)) return true;
+      if (mm.m[k] || yaRonda(x) || rp[k]) return true;
       if (!eq[k]) return false;
       // marcada por el equipo: el operario ya no la ve; el líder la ve en azul hasta incluirla en su reporte
       return soloMarcaP || eq[k].some((q) => q.indexOf(yo() + ' ') === 0);
@@ -663,9 +678,11 @@
         if (tipo === 'sis' && x[2] === 3) cls += ' error';
         if (x[2] === -1) cls += ' extra';
         if (st) cls += st.s === 1 ? ' enviada' : ' hecha';
+        else if (rp[k]) cls += ' enviada';
         else if (eq[k]) cls += eq[k].some((q) => q.indexOf(yo() + ' ') === 0) ? ' enviada' : ' equipo';
         const b = el('button', { type: 'button', class: cls, 'data-k': k, 'aria-label': 'Línea ' + x[0] + ' palma ' + x[1], text: String(x[1]) });
-        if (eq[k]) b.title = 'Marcada por ' + eq[k].join(', ');
+        if (rp[k]) b.title = 'Reportada por ' + rp[k] + (eq[k] ? ' · marcada por ' + eq[k].join(', ') : '');
+        else if (eq[k]) b.title = 'Marcada por ' + eq[k].join(', ');
         cont.appendChild(b);
         pintadas++;
       });
@@ -685,6 +702,8 @@
     const mm = marcasDe(abierto.labor, abierto.id), k = b.dataset.k;
     const eqK = eqDe(abierto.labor, abierto.id).filter((x) => x[0] + '-' + x[1] === k);
     const mia = eqK.some((x) => x[2] === yo());
+    const repK = repDe(abierto.labor, abierto.id).filter((x) => x[0] + '-' + x[1] === k && x[2] !== yo());
+    if (!mm.m[k] && repK.length) return avisarCasos('Ya la reportó ' + repK.map((x) => x[2] + ' el ' + x[3]).join(', ') + '.');   // v1.22
     if (esOperario()) {
       if ((mm.m[k] && mm.m[k].s === 1) || (!mm.m[k] && mia)) {
         if (!confirm('¿Quitar su marca de la línea ' + k.replace('-', ', palma ') + '? Se le avisa al libro.')) return;
