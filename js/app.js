@@ -1,5 +1,6 @@
 /* Formulario de campo para líderes · Sanidad Vegetal La Sultana
  * Guarda todo en el teléfono y lo envía a la hoja cuando hay señal.
+ * v1.23 (22/12/2026): en el listado de Censo, la palma que YA tiene control en el SIGAIND (cirugia, error de diagnostico o erradicacion) y solo le falta el censo de alta sale con tijera y fondo verde claro (depuracion.gs v1.1 la manda con tipo 0 desde la columna 'Control' de DEPURACION PC).
  * v1.22 (21/12/2026): las palmas que un líder ya reportó (eqRep de coordinador.gs v1.8, ronda de 15 días) salen como reportadas para todos y no cuentan como faltantes; antes, en Censo, al reportarlas volvían a salir sin revisar. No se pueden volver a pasar a otro reporte.
  * v1.21 (06/12/2026): Recorrido de verificación en Hallazgos (lo arma el computador a las 3 p. m. para el día siguiente: bloques de 4 líneas donde trabajó cada operario; ✓ conforme / ✗ hallazgo / ? no la encontré, sin señal) y 'Enviar al operario': solo ese hallazgo le llega a la persona en su app con la foto, y ella responde 'Ya lo corregí' (hallazgos.gs v1.1).
  * v1.20 (05/12/2026): pestaña Hallazgos, solo con el PIN del coordinador: sus hallazgos de supervisión con lote, línea, palma, GPS, hasta 3 fotos livianas, responsable, fecha límite y seguimiento (Abierto / En proceso / Cerrado). Funciona sin señal: las fotos esperan en el teléfono (IndexedDB) y se mandan una por una al puente v2.30 (accion=hallazgo), que las guarda en un libro APARTE y en su Drive; nada va a RENDIMIENTO_SEMANAL.
@@ -641,7 +642,7 @@
     bEq.hidden = soloMarca() || !eqOtros.length;
     bEq.textContent = 'Incluir en mi reporte las ' + eqOtros.length + ' marcadas por el equipo';
     $('casos-ley').textContent = esPC ? '★ reincidente o grave: atender primero · al marcar una palma sale del listado' : esST ? '★ 3 o más adultos: atender primero · al marcar una palma sale del listado'
-                                      : '★ grave · punteado: cirugía sin censo · ✎ posible error de escritura: dar de alta';
+                                      : '★ grave · ✂ ya tiene control: solo falta darla de alta · ✎ posible error de escritura: dar de alta';
     $('casos-nueva-txt').textContent = esConsulta() ? 'Palma que no está en la lista: escriba línea y palma para anotarla en su lista. Avísele al líder.'
                                      : esOperario() ? 'Palma que no está en la lista: escriba línea y palma. Le llega al líder como palma nueva.'
                                      : labor === 'Monitoreo Plagas' ? 'Palma con plaga que no está en la lista: escriba línea y palma. Se reporta en observaciones.' : esPC ? 'Palma con PC que no está en la lista: escriba línea y palma. Cuenta como palma con cirugía.'
